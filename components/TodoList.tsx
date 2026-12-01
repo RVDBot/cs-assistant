@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, ListTodo } from 'lucide-react'
+import { Check, History, ChevronDown, ListTodo } from 'lucide-react'
+import TodoArchive from './TodoArchive'
 import { formatContactName } from '@/lib/utils'
 
 interface Todo {
@@ -21,6 +22,8 @@ const DONE_DELAY = 1500 // ms a ticked item stays visible, so a mis-tap can be u
 // tapping the text opens the conversation it came from.
 export default function TodoList({ onSelect }: { onSelect: (conversationId: number) => void }) {
   const [todos, setTodos] = useState<Todo[]>([])
+  const [doneCount, setDoneCount] = useState(0)
+  const [showArchive, setShowArchive] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [ticked, setTicked] = useState<Set<number>>(new Set())
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
@@ -32,7 +35,10 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/todos')
-      if (res.ok) setTodos(await res.json())
+      if (!res.ok) return
+      const data = await res.json()
+      setTodos(data.open)
+      setDoneCount(data.done_count)
     } catch {}
   }, [])
 
@@ -70,28 +76,49 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
         body: JSON.stringify({ done: true }),
       }).catch(() => {})
       setTodos(t => t.filter(x => x.id !== id))
+      setDoneCount(n => n + 1)
       setTicked(s => { const n = new Set(s); n.delete(id); return n })
     }, DONE_DELAY))
   }
 
-  if (!todos.length) return null
+  // Hidden until there is anything at all; with only finished ones the header stays for the archive
+  if (!todos.length && !doneCount) return null
 
   return (
     <div className="border-b border-border bg-surface-1">
-      <button
-        onClick={toggleCollapsed}
-        className="w-full flex items-center gap-2 px-4 h-10 text-left"
-        aria-expanded={!collapsed}
-      >
-        <ListTodo className="w-4 h-4 text-accent" />
-        <span className="text-text-primary text-sm font-medium flex-1">To-do&apos;s</span>
-        <span className="text-[10px] font-bold text-white bg-accent rounded-full min-w-5 h-5 px-1.5 flex items-center justify-center">
-          {todos.length}
-        </span>
-        <ChevronDown className={`w-4 h-4 text-text-tertiary transition-transform ${collapsed ? '-rotate-90' : ''}`} />
-      </button>
+      <div className="flex items-center">
+        <button
+          onClick={toggleCollapsed}
+          disabled={!todos.length}
+          className="flex-1 min-w-0 flex items-center gap-2 pl-4 h-10 text-left"
+          aria-expanded={!collapsed}
+        >
+          <ListTodo className="w-4 h-4 text-accent" />
+          <span className="text-text-primary text-sm font-medium flex-1">
+            To-do&apos;s{!todos.length && <span className="text-text-tertiary font-normal"> · alles gedaan</span>}
+          </span>
+          {todos.length > 0 && (
+            <>
+              <span className="text-[10px] font-bold text-white bg-accent rounded-full min-w-5 h-5 px-1.5 flex items-center justify-center">
+                {todos.length}
+              </span>
+              <ChevronDown className={`w-4 h-4 text-text-tertiary transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+            </>
+          )}
+        </button>
+        <button
+          onClick={() => setShowArchive(true)}
+          aria-label="Archief van to-do's"
+          title="Afgeronde to-do's"
+          className="w-11 h-10 mr-1 shrink-0 flex items-center justify-center text-text-tertiary hover:text-text-primary"
+        >
+          <History className="w-4 h-4" />
+        </button>
+      </div>
 
-      {!collapsed && (
+      {showArchive && <TodoArchive onClose={() => setShowArchive(false)} onSelect={onSelect} />}
+
+      {!collapsed && todos.length > 0 && (
         <ul className="pb-1">
           {todos.map(t => {
             const done = ticked.has(t.id)

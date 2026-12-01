@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { improveAnswer } from '@/lib/claude'
 import { validateExternalUrl } from '@/lib/security'
+import { safeFetch } from '@/lib/ip-guard'
 import { log } from '@/lib/logger'
 import { recordInstruction } from '@/lib/learning'
 
@@ -15,7 +16,7 @@ async function fetchPageText(url: string): Promise<string> {
     const check = validateExternalUrl(url)
     if (!check.valid) return ''
 
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CS-Assistant/1.0)' },
       signal: AbortSignal.timeout(10000),
     })

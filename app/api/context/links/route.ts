@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { validateExternalUrl } from '@/lib/security'
+import { safeFetch } from '@/lib/ip-guard'
 
 export async function GET() {
   const db = getDb()
@@ -20,7 +21,8 @@ export async function POST(req: NextRequest) {
   let title: string | null = null
   let content: string | null = null
   try {
-    const response = await fetch(url, {
+    // Also checks what the name resolves to and every redirect: no internal services
+    const response = await safeFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CS-Assistant/1.0)' },
       signal: AbortSignal.timeout(10000),
     })

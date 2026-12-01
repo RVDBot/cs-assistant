@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
 import { validateTwilioSignature } from '@/lib/security'
-import { webhookUrl } from '@/lib/twilio-guard'
-import { getPublicBaseUrl } from '@/lib/public-url'
+import { webhookUrls } from '@/lib/twilio-guard'
+import { getPublicBaseUrlCandidates } from '@/lib/public-url'
 
 // Twilio status values in order of progression
 const STATUS_RANK: Record<string, number> = {
@@ -18,14 +18,14 @@ export async function POST(req: NextRequest) {
   // C3 fix: validate Twilio webhook signature
   const signature = req.headers.get('x-twilio-signature') || ''
   // Fail closed: without a public base URL the signature cannot be checked
-  const signedUrl = webhookUrl(getPublicBaseUrl(), '/api/twilio/status')
-  if (!signedUrl) {
+  const signedUrls = webhookUrls(getPublicBaseUrlCandidates(), '/api/twilio/status')
+  if (signedUrls.length === 0) {
     const message = 'Twilio-statuswebhook geweigerd: stel de App URL in (Instellingen → WhatsApp) of BASE_URL'
     log('error', 'twilio', message, { ip: req.headers.get('x-forwarded-for') })
     console.error(`[twilio] ${message}`)
     return new NextResponse('Forbidden', { status: 403 })
   }
-  if (!validateTwilioSignature(signedUrl, params, signature)) {
+  if (!signedUrls.some(url => validateTwilioSignature(url, params, signature))) {
     log('error', 'twilio', 'Ongeldige status webhook signature', { ip: req.headers.get('x-forwarded-for') })
     return new NextResponse('Forbidden', { status: 403 })
   }

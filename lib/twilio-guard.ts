@@ -15,13 +15,17 @@ export function isTwilioMediaUrl(url: string): boolean {
 }
 
 /**
- * The public URL Twilio signed the request for, or null when no base URL is configured.
- * Null means the signature cannot be checked, so the webhook must refuse the request.
+ * The public URLs Twilio may have signed the request for: one per configured base URL
+ * (App URL setting, BASE_URL), without duplicates. Empty means no base URL is configured,
+ * so the signature cannot be checked and the webhook must refuse the request.
  */
-export function webhookUrl(base: string, path: string): string | null {
-  const trimmed = base.trim().replace(/\/+$/, '')
-  if (!trimmed) return null
-  return `${trimmed}${path}`
+export function webhookUrls(bases: string[], path: string): string[] {
+  const urls: string[] = []
+  for (const base of bases) {
+    const trimmed = (base || '').trim().replace(/\/+$/, '')
+    if (trimmed && !urls.includes(`${trimmed}${path}`)) urls.push(`${trimmed}${path}`)
+  }
+  return urls
 }
 
 /** Alerts about refused webhooks go out at most once an hour. */

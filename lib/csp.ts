@@ -21,3 +21,8 @@ export function buildCsp(nonce: string, dev: boolean): string {
     "frame-ancestors 'none'",
   ].join('; ')
 }
+
+/** API responses get no page policy: file routes set their own, stricter sandbox policy. */
+export function setsPageCsp(pathname: string): boolean {
+  return !pathname.startsWith('/api/')
+}

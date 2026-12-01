@@ -1,66 +1,60 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getDb } from '@/lib/db'
-import { getSecret, hashPassword, verifyPassword, checkRateLimit } from '@/lib/security'
-import { AUTH_COOKIE, signToken, authCookieOptions } from '@/lib/auth-token'
-import { getSessionVersion } from '@/lib/auth-store'
+import { AUTH_COOKIE, STEPUP_COOKIE } from '@/lib/auth-token'
+import { getStoredPassword, countPasskeys, consumeRecoveryCode } from '@/lib/auth-store'
+import { hashRecoveryCode } from '@/lib/recovery-codes'
+import { attemptLimitResponse, recordFailure, passwordMatches } from '@/lib/password-check'
+import { issueSession, revokeAllAndKeepThisDevice } from '@/lib/session'
 
-function getStoredPassword(): string {
-  const db = getDb()
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('app_password') as { value: string } | undefined
-  return row?.value || process.env.APP_PASSWORD || ''
-}
-
-// GET /api/auth — check if password is required
+// GET /api/auth — what the login page should offer
 export async function GET() {
-  const required = !!getStoredPassword()
-  return NextResponse.json({ passwordRequired: required })
+  return NextResponse.json({ passwordRequired: !!getStoredPassword(), passkeysEnabled: countPasskeys() > 0 })
 }
 
-// POST /api/auth — login
+// POST /api/auth — log in with the password; once passkeys exist only together with a recovery code
 export async function POST(req: NextRequest) {
-  const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+  const limited = attemptLimitResponse(req)
+  if (limited) return limited
 
-  // Rate limit: 5 attempts per minute per IP
-  if (!checkRateLimit(`auth:${ip}`, 5, 60_000)) {
-    return NextResponse.json(
-      { error: 'Te veel pogingen. Probeer het over een minuut opnieuw.' },
-      { status: 429 }
-    )
-  }
+  const { password, recoveryCode } = await req.json().catch(() => ({})) as { password?: string; recoveryCode?: string }
 
-  const { password } = await req.json()
-  const stored = getStoredPassword()
-
-  // C2 fix: fail closed — if no password configured, deny access
-  if (!stored) {
+  // Fail closed: without a configured password nobody gets in
+  if (!getStoredPassword()) {
     return NextResponse.json(
       { error: 'Geen wachtwoord ingesteld. Stel een wachtwoord in via APP_PASSWORD environment variable.' },
-      { status: 403 }
+      { status: 403 },
     )
   }
 
-  // H1 fix: use constant-time comparison (supports both hashed and legacy plaintext)
-  if (!verifyPassword(password || '', stored)) {
-    return NextResponse.json({ error: 'Ongeldig wachtwoord' }, { status: 401 })
+  const passkeys = countPasskeys() > 0
+  // The password alone is not enough any more; answer before checking it, so this route
+  // does not reveal whether a guessed password is right
+  if (passkeys && !recoveryCode) {
+    return NextResponse.json({ error: 'Log in met je passkey' }, { status: 403 })
   }
 
-  // Migrate plaintext password to hashed on successful login
-  if (!stored.includes(':')) {
-    const db = getDb()
-    const hashed = hashPassword(password)
-    db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(hashed, 'app_password')
+  if (!passwordMatches(password || '')) {
+    recordFailure(req)
+    return NextResponse.json({ error: passkeys ? 'Wachtwoord of herstelcode klopt niet' : 'Ongeldig wachtwoord' }, { status: 401 })
   }
 
-  // Token carries its issue time; middleware keeps sliding it forward while the app is used
-  const token = await signToken(getSecret(), getSessionVersion())
-  const res = NextResponse.json({ ok: true })
-  res.cookies.set(AUTH_COOKIE, token, authCookieOptions())
+  const res = NextResponse.json({ ok: true, recovered: passkeys })
+  if (passkeys) {
+    if (!consumeRecoveryCode(hashRecoveryCode(recoveryCode || ''))) {
+      recordFailure(req)
+      return NextResponse.json({ error: 'Wachtwoord of herstelcode klopt niet' }, { status: 401 })
+    }
+    // A recovery code was needed: whoever had a session before is logged out
+    await revokeAllAndKeepThisDevice(res)
+  } else {
+    await issueSession(res)
+  }
   return res
 }
 
-// DELETE /api/auth — logout
+// DELETE /api/auth — log out on this device (push notifications keep coming)
 export async function DELETE() {
   const res = NextResponse.json({ ok: true })
   res.cookies.set(AUTH_COOKIE, '', { httpOnly: true, path: '/', maxAge: 0 })
+  res.cookies.set(STEPUP_COOKIE, '', { httpOnly: true, path: '/', maxAge: 0 })
   return res
 }

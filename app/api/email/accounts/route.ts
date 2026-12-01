@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { sanitizeSignature } from '@/lib/email-signature'
+import { hasStepUp, stepUpRequired } from '@/lib/session'
 
 const SENSITIVE_FIELDS = ['imap_password', 'smtp_password']
+// Changing where the stored password is sent needs a fresh confirmation: otherwise a
+// stolen session could point an account at its own server and receive the password
+const SERVER_FIELDS = ['imap_host', 'imap_port', 'imap_user', 'smtp_host', 'smtp_port', 'smtp_user']
 
 export async function GET() {
   const db = getDb()
@@ -21,6 +25,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await hasStepUp(req))) return stepUpRequired()
   const body = await req.json()
   const { name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html } = body
 
@@ -57,7 +62,9 @@ export async function PUT(req: NextRequest) {
   if (!id) return NextResponse.json({ error: 'ID ontbreekt' }, { status: 400 })
 
   const db = getDb()
-  const current = db.prepare('SELECT imap_mailbox FROM email_accounts WHERE id = ?').get(id) as { imap_mailbox: string } | undefined
+  const current = db.prepare('SELECT * FROM email_accounts WHERE id = ?').get(id) as Record<string, unknown> & { imap_mailbox: string } | undefined
+  const serverChanged = !!current && SERVER_FIELDS.some(f => fields[f] !== undefined && String(fields[f]) !== String(current[f]))
+  if (serverChanged && !(await hasStepUp(req))) return stepUpRequired()
   const allowed = ['name', 'enabled', 'imap_host', 'imap_port', 'imap_user', 'imap_password', 'imap_mailbox', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'from_name', 'signature_html']
 
   for (const key of allowed) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildCsp } from '../lib/csp.ts'
+import { buildCsp, setsPageCsp } from '../lib/csp.ts'
 
 test('production policy only runs scripts carrying this request\'s nonce', () => {
   const csp = buildCsp('abc', false)
@@ -23,4 +23,11 @@ test('the Google font the app uses is allowed', () => {
 
 test('development allows eval for hot reloading', () => {
   assert.match(buildCsp('abc', true), /'unsafe-eval'/)
+})
+
+test('the page policy is only set on pages, so file routes keep their own sandbox policy', () => {
+  assert.equal(setsPageCsp('/'), true)
+  assert.equal(setsPageCsp('/login'), true)
+  assert.equal(setsPageCsp('/api/media/1-a.jpg'), false)
+  assert.equal(setsPageCsp('/api/attachments/1-a'), false)
 })

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { hashPassword } from '@/lib/security'
 
+// The app password is not in here: it changes only via POST /api/auth/password,
+// after a fresh confirmation
 const SETTING_KEYS = [
   'twilio_account_sid',
   'twilio_auth_token',
@@ -10,7 +11,6 @@ const SETTING_KEYS = [
   'anthropic_api_key',
   'claude_model',
   'website_domain',
-  'app_password',
   'wc_store_url',
   'wc_consumer_key',
   'wc_consumer_secret',
@@ -48,14 +48,7 @@ export async function PUT(req: NextRequest) {
       // Don't overwrite with masked placeholder
       if (body[key] === '••••••••') continue
 
-      let value = body[key]
-
-      // H1 fix: hash password before storing
-      if (key === 'app_password' && value) {
-        value = hashPassword(value)
-      }
-
-      upsert.run(key, value)
+      upsert.run(key, body[key])
     }
   }
 

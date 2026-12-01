@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getSecret } from '@/lib/security'
 import { AUTH_COOKIE, readToken, needsRefresh, signToken, authCookieOptions } from '@/lib/auth-token'
 import { getSessionVersion } from '@/lib/auth-store'
-import { buildCsp } from '@/lib/csp'
+import { buildCsp, setsPageCsp } from '@/lib/csp'
 import { verifyMediaSignature } from '@/lib/media-signature'
 
 export const runtime = 'nodejs'
@@ -22,7 +22,7 @@ export async function middleware(req: NextRequest) {
   requestHeaders.set('content-security-policy', csp)
   const pass = () => {
     const res = NextResponse.next({ request: { headers: requestHeaders } })
-    res.headers.set('Content-Security-Policy', csp)
+    if (setsPageCsp(pathname)) res.headers.set('Content-Security-Policy', csp)
     return res
   }
 

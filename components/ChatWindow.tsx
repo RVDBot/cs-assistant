@@ -6,6 +6,7 @@ import OrdersModal from '@/components/OrdersModal'
 import Sheet from '@/components/Sheet'
 import TodoSheet from '@/components/TodoSheet'
 import MonsterAvatar from '@/components/MonsterAvatar'
+import EmailFrame from '@/components/EmailFrame'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
 
 interface Message {
@@ -692,10 +693,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
                   {/* Message content: HTML for emails, plain text for others */}
                   {isInbound && msg.channel === 'email' && msg.email_html ? (
-                    <div
-                      className="text-text-primary text-sm leading-relaxed break-words email-content"
-                      dangerouslySetInnerHTML={{ __html: msg.email_html }}
-                    />
+                    <EmailFrame html={msg.email_html} />
                   ) : (
                     <p className={`${isInbound ? 'text-text-primary' : 'text-white'} text-sm leading-relaxed whitespace-pre-wrap break-words`}>
                       {isInbound ? msg.content : outboundText}

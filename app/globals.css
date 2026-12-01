@@ -91,16 +91,6 @@ body {
   border-radius: 6px;
 }
 
-/* Email HTML content styling */
-.email-content a { color: #006fff; text-decoration: underline; }
-.email-content table { border-collapse: collapse; width: 100%; }
-.email-content td, .email-content th { padding: 4px 8px; border: 1px solid #eceef1; }
-.email-content blockquote { border-left: 3px solid #e0e2e6; padding-left: 8px; margin: 4px 0; color: #8b9098; }
-.email-content p { margin: 0.25em 0; }
-.email-content h1, .email-content h2, .email-content h3 { font-size: 1em; font-weight: 600; margin: 0.5em 0 0.25em; }
-.email-content img { max-width: 100%; height: auto; }
-.email-content hr { border: none; border-top: 1px solid #eceef1; margin: 8px 0; }
-
 /* Bottom sheet: slide up on mobile, fade in on desktop */
 @keyframes sheetUp {
   from { transform: translateY(100%); }

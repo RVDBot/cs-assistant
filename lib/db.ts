@@ -137,6 +137,29 @@ function initSchema(db: Database.Database) {
     );
 
     CREATE INDEX IF NOT EXISTS idx_push_subs_endpoint ON push_subscriptions(endpoint);
+
+    -- Passkey login (see docs/superpowers/specs/2026-12-01-passkey-login-design.md)
+    CREATE TABLE IF NOT EXISTS passkeys (
+      id           TEXT PRIMARY KEY,
+      public_key   BLOB NOT NULL,
+      counter      INTEGER NOT NULL DEFAULT 0,
+      transports   TEXT NOT NULL DEFAULT '[]',
+      name         TEXT NOT NULL,
+      created_at   INTEGER NOT NULL,
+      last_used_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS recovery_codes (
+      id      INTEGER PRIMARY KEY AUTOINCREMENT,
+      hash    TEXT NOT NULL,
+      used_at INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_failures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ip TEXT NOT NULL,
+      at INTEGER NOT NULL
+    );
   `)
 
   // Safe migrations for existing databases

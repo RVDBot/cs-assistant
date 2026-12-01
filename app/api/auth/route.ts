@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { getSecret, hashPassword, verifyPassword, checkRateLimit } from '@/lib/security'
 import { AUTH_COOKIE, signToken, authCookieOptions } from '@/lib/auth-token'
+import { getSessionVersion } from '@/lib/auth-store'
 
 function getStoredPassword(): string {
   const db = getDb()
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Token carries its issue time; middleware keeps sliding it forward while the app is used
-  const token = await signToken(getSecret())
+  const token = await signToken(getSecret(), getSessionVersion())
   const res = NextResponse.json({ ok: true })
   res.cookies.set(AUTH_COOKIE, token, authCookieOptions())
   return res

@@ -1,6 +1,7 @@
 import path from 'path'
 import fs from 'fs'
 import { getDb } from './db'
+import { isTwilioMediaUrl } from './twilio-guard'
 
 const MEDIA_DIR = path.join(
   path.dirname(process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'cs-assistant.db')),
@@ -38,6 +39,9 @@ export function readMediaFile(id: string): Buffer | null {
  * Returns the unique file ID.
  */
 export async function downloadAndStoreMedia(twilioUrl: string, contentType: string): Promise<string> {
+  // The request carries the Twilio credentials: never send them anywhere but Twilio
+  if (!isTwilioMediaUrl(twilioUrl)) throw new Error('Geen Twilio-media-URL')
+
   ensureMediaDir()
 
   const { accountSid, authToken } = getTwilioCredentials()

@@ -4,6 +4,8 @@ import { getDb } from '@/lib/db'
 import { detectLanguage, translateToDutch } from '@/lib/claude'
 import { log } from '@/lib/logger'
 import { validateTwilioSignature } from '@/lib/security'
+import { webhookUrl } from '@/lib/twilio-guard'
+import { getPublicBaseUrl } from '@/lib/public-url'
 import { downloadAndStoreMedia } from '@/lib/media'
 import { sendPushToAllDevices } from '@/lib/push'
 
@@ -15,13 +17,15 @@ export async function POST(req: NextRequest) {
 
   // C3 fix: validate Twilio webhook signature
   const signature = req.headers.get('x-twilio-signature') || ''
-  const baseUrl = process.env.BASE_URL || ''
-  if (baseUrl) {
-    const webhookUrl = `${baseUrl.replace(/\/$/, '')}/api/twilio/webhook`
-    if (!validateTwilioSignature(webhookUrl, params, signature)) {
-      log('error', 'twilio', 'Ongeldige webhook signature', { ip: req.headers.get('x-forwarded-for') })
-      return new NextResponse('Forbidden', { status: 403 })
-    }
+  // Fail closed: without a public base URL the signature cannot be checked
+  const signedUrl = webhookUrl(getPublicBaseUrl(), '/api/twilio/webhook')
+  if (!signedUrl) {
+    log('error', 'twilio', 'Webhook geweigerd: stel de Basis-URL in (Instellingen) of BASE_URL', { ip: req.headers.get('x-forwarded-for') })
+    return new NextResponse('Forbidden', { status: 403 })
+  }
+  if (!validateTwilioSignature(signedUrl, params, signature)) {
+    log('error', 'twilio', 'Ongeldige webhook signature', { ip: req.headers.get('x-forwarded-for') })
+    return new NextResponse('Forbidden', { status: 403 })
   }
 
   const from: string = params.From || ''

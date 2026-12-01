@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db'
 import { sendWhatsAppMessage } from '@/lib/twilio'
 import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { log } from '@/lib/logger'
+import { getPublicBaseUrl } from '@/lib/public-url'
 import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 
 export async function POST(req: NextRequest) {
@@ -54,8 +55,7 @@ export async function POST(req: NextRequest) {
     }
   } else if (conv.customer_phone) {
     // Build public media URLs for Twilio
-    const baseUrl = db.prepare("SELECT value FROM settings WHERE key = 'base_url'").get() as { value: string } | undefined
-    const publicBase = baseUrl?.value || process.env.BASE_URL || ''
+    const publicBase = getPublicBaseUrl()
     const mediaUrls = media?.length && publicBase
       ? media.map(m => `${publicBase.replace(/\/$/, '')}/api/media/${m.id}?type=${encodeURIComponent(m.contentType)}`)
       : undefined

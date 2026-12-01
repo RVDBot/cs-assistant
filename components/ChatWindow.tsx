@@ -1,9 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical } from 'lucide-react'
+import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus } from 'lucide-react'
 import OrdersModal from '@/components/OrdersModal'
 import Sheet from '@/components/Sheet'
+import TodoSheet from '@/components/TodoSheet'
 import MonsterAvatar from '@/components/MonsterAvatar'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
 
@@ -91,6 +92,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [sending, setSending] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
   const [showOrders, setShowOrders] = useState(false)
+  const [showTodo, setShowTodo] = useState(false)
   const [orderCount, setOrderCount] = useState<number>(0)
   const [sendChannel, setSendChannel] = useState<'whatsapp' | 'email'>('whatsapp')
   const [showMerge, setShowMerge] = useState(false)
@@ -440,6 +442,13 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               Samenvoegen
             </button>
             <button
+              onClick={() => setShowTodo(true)}
+              className="hidden md:inline-flex items-center gap-1 text-accent hover:underline"
+            >
+              <ListPlus className="w-3 h-3" />
+              To-do
+            </button>
+            <button
               onClick={toggleArchive}
               className="hidden md:inline-flex items-center gap-1 text-text-tertiary hover:text-text-primary hover:underline ml-3"
             >
@@ -449,7 +458,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           </div>
         </div>
 
-        {/* Mobile: orders as a real button, everything else in the menu sheet */}
+        {/* Mobile: to-do and orders as real buttons, everything else in the menu sheet */}
+        <button
+          onClick={() => setShowTodo(true)}
+          aria-label="To-do maken"
+          className="md:hidden w-11 h-11 flex items-center justify-center text-accent shrink-0"
+        >
+          <ListPlus className="w-5 h-5" />
+        </button>
         <button
           onClick={() => setShowOrders(true)}
           aria-label="Bestellingen"
@@ -1015,6 +1031,10 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       )}
 
       {/* Orders modal */}
+      {showTodo && conversation && (
+        <TodoSheet conversationId={conversation.id} onClose={() => setShowTodo(false)} />
+      )}
+
       {showOrders && conversation && (
         <OrdersModal
           conversationId={conversation.id}

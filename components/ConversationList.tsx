@@ -6,6 +6,7 @@ import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mai
 import { formatDate, getLanguageName, formatPhone, formatContactName } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
+import TodoList from '@/components/TodoList'
 
 interface Conversation {
   id: number
@@ -199,6 +200,7 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
 
       {/* Conversations */}
       <div className="flex-1 overflow-y-auto min-h-0">
+        {!showArchived && !search && <TodoList onSelect={onSelect} />}
         {loading && (
           <div className="flex items-center justify-center h-20 text-text-tertiary text-sm">Laden...</div>
         )}

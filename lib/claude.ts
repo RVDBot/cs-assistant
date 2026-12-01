@@ -316,3 +316,83 @@ Rewrite the draft according to the instruction. Keep everything the instruction 
     conversationId: params.conversationId,
   })
 }
+
+const TODO_TOOL: Anthropic.Tool = {
+  name: 'propose_todo',
+  description: 'Deliver the proposed to-do for the team. Call this exactly once.',
+  strict: true,
+  input_schema: {
+    type: 'object',
+    properties: {
+      found: {
+        type: 'boolean',
+        description: 'true when the conversation contains a concrete action the team still has to take',
+      },
+      title: {
+        type: 'string',
+        description: 'Short imperative to-do in Dutch, max ~10 words, e.g. "Vervangend handvat opsturen naar Lisa". Empty when found is false.',
+      },
+      details: {
+        type: 'string',
+        description: 'Everything needed to do it, in Dutch: product, size/colour, quantity, order number, address or other specifics from the conversation. Short lines. Empty when there are no details.',
+      },
+    },
+    required: ['found', 'title', 'details'],
+    additionalProperties: false,
+  },
+}
+
+/**
+ * Reads the whole conversation and proposes the follow-up action the team promised or
+ * still owes the customer (most often: sending a product). The team member confirms it.
+ */
+export async function suggestTodo(params: {
+  transcript: TranscriptMessage[]
+  customerName: string | null
+  contact: string
+  existingTodos: string[]
+  conversationId?: number
+}): Promise<{ found: boolean; title: string; details: string }> {
+  const model = await resolveModel()
+  const text = `Below is a customer service conversation of a web shop (Speed Rope Shop). Work out the concrete follow-up action the team still has to take for this customer, based on the WHOLE conversation: something the team promised, agreed to, or that the customer is clearly waiting for. Typical examples: sending a (replacement) product, sending a missing item, processing a return or refund, checking stock and getting back to them.
+
+Rules:
+- One to-do: the most important open action. Combine related steps into one.
+- Only actions for the team, never something the customer has to do.
+- Ignore actions that the conversation shows are already done.
+- Put concrete specifics (product, variant, quantity, order number, address) in details, only if they appear in the conversation. Never invent them.
+- If there is no open action, set found to false.
+${params.existingTodos.length ? `- These to-do's already exist for this customer; do not propose them again:\n${params.existingTodos.map(t => `  - ${t}`).join('\n')}\n` : ''}
+Customer: ${params.customerName || 'unknown'} (${params.contact})
+
+## Conversation (oldest first)
+${transcriptLines(params.transcript)}
+
+Call propose_todo with your answer.`
+
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: text }]
+  let toolUse: Anthropic.ToolUseBlock | undefined
+  for (let round = 0; round < 2 && !toolUse; round++) {
+    const response = await getClient().messages.create({
+      model,
+      max_tokens: 4000,
+      ...requestParams(model, 'low'),
+      messages,
+      tools: [TODO_TOOL],
+      tool_choice: { type: 'auto' },
+    })
+    logTokens(params.conversationId, 'suggest_todo', response.usage)
+    assertNotRefused(response)
+    toolUse = response.content.find(
+      (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use' && b.name === TODO_TOOL.name,
+    )
+    if (!toolUse) {
+      messages.push({ role: 'assistant', content: response.content })
+      messages.push({ role: 'user', content: 'Call propose_todo now with your answer.' })
+    }
+  }
+  if (!toolUse) throw new Error('Claude gaf geen to-do terug')
+  const input = toolUse.input as { found?: boolean; title?: string; details?: string }
+  const title = (input.title || '').trim()
+  return { found: !!input.found && !!title, title, details: (input.details || '').trim() }
+}

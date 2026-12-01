@@ -324,6 +324,21 @@ function initSchema(db: Database.Database) {
     db.exec(`UPDATE email_accounts SET poll_since = datetime('now', '-1 hour') WHERE poll_since IS NULL`)
   } catch {}
 
+  // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS todos (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER,
+      title           TEXT NOT NULL,
+      details         TEXT,
+      done            INTEGER NOT NULL DEFAULT 0,
+      created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      done_at         DATETIME,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_todos_open ON todos(done, created_at);
+  `)
+
   // Migrate old single-account settings to email_accounts table
   try {
     const oldUser = (db.prepare("SELECT value FROM settings WHERE key = 'email_imap_user'").get() as { value: string } | undefined)?.value

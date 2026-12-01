@@ -1,0 +1,130 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, ListTodo } from 'lucide-react'
+import { formatContactName } from '@/lib/utils'
+
+interface Todo {
+  id: number
+  conversation_id: number | null
+  title: string
+  details: string | null
+  customer_name: string | null
+  customer_phone: string | null
+  customer_email: string | null
+}
+
+const COLLAPSED_KEY = 'todos-collapsed'
+const DONE_DELAY = 1500 // ms a ticked item stays visible, so a mis-tap can be undone
+
+// Open to-do's at the top of the conversation list. Ticking one off marks it done;
+// tapping the text opens the conversation it came from.
+export default function TodoList({ onSelect }: { onSelect: (conversationId: number) => void }) {
+  const [todos, setTodos] = useState<Todo[]>([])
+  const [collapsed, setCollapsed] = useState(false)
+  const [ticked, setTicked] = useState<Set<number>>(new Set())
+  const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
+
+  useEffect(() => {
+    try { setCollapsed(localStorage.getItem(COLLAPSED_KEY) === '1') } catch {}
+  }, [])
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/api/todos')
+      if (res.ok) setTodos(await res.json())
+    } catch {}
+  }, [])
+
+  useEffect(() => {
+    load()
+    const interval = setInterval(load, 15000)
+    window.addEventListener('todos-changed', load)
+    return () => { clearInterval(interval); window.removeEventListener('todos-changed', load) }
+  }, [load])
+
+  useEffect(() => () => { timers.current.forEach(clearTimeout) }, [])
+
+  function toggleCollapsed() {
+    setCollapsed(c => {
+      try { localStorage.setItem(COLLAPSED_KEY, c ? '0' : '1') } catch {}
+      return !c
+    })
+  }
+
+  function tick(id: number) {
+    const pending = timers.current.get(id)
+    if (pending) {
+      // Second tap within the delay: undo
+      clearTimeout(pending)
+      timers.current.delete(id)
+      setTicked(s => { const n = new Set(s); n.delete(id); return n })
+      return
+    }
+    setTicked(s => new Set(s).add(id))
+    timers.current.set(id, setTimeout(async () => {
+      timers.current.delete(id)
+      await fetch(`/api/todos/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: true }),
+      }).catch(() => {})
+      setTodos(t => t.filter(x => x.id !== id))
+      setTicked(s => { const n = new Set(s); n.delete(id); return n })
+    }, DONE_DELAY))
+  }
+
+  if (!todos.length) return null
+
+  return (
+    <div className="border-b border-border bg-surface-1">
+      <button
+        onClick={toggleCollapsed}
+        className="w-full flex items-center gap-2 px-4 h-10 text-left"
+        aria-expanded={!collapsed}
+      >
+        <ListTodo className="w-4 h-4 text-accent" />
+        <span className="text-text-primary text-sm font-medium flex-1">To-do&apos;s</span>
+        <span className="text-[10px] font-bold text-white bg-accent rounded-full min-w-5 h-5 px-1.5 flex items-center justify-center">
+          {todos.length}
+        </span>
+        <ChevronDown className={`w-4 h-4 text-text-tertiary transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+      </button>
+
+      {!collapsed && (
+        <ul className="pb-1">
+          {todos.map(t => {
+            const done = ticked.has(t.id)
+            const who = t.conversation_id
+              ? formatContactName(t.customer_name, t.customer_phone || '', t.customer_email)
+              : null
+            return (
+              <li key={t.id} className="flex items-start">
+                <button
+                  onClick={() => tick(t.id)}
+                  aria-label={done ? 'Ongedaan maken' : 'Afvinken'}
+                  className="w-11 h-11 shrink-0 flex items-center justify-center"
+                >
+                  <span className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${done ? 'bg-accent border-accent' : 'border-text-tertiary/50'}`}>
+                    {done && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                  </span>
+                </button>
+                <button
+                  onClick={() => t.conversation_id && onSelect(t.conversation_id)}
+                  disabled={!t.conversation_id}
+                  className="flex-1 min-w-0 text-left py-2.5 pr-4"
+                >
+                  <div className={`text-sm transition-colors ${done ? 'line-through text-text-tertiary' : 'text-text-primary'}`}>{t.title}</div>
+                  {t.details && (
+                    <div className="text-xs text-text-tertiary whitespace-pre-line line-clamp-2">{t.details}</div>
+                  )}
+                  {who && <div className="text-[11px] text-accent mt-0.5 truncate">{who}</div>}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}

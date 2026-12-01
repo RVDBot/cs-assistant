@@ -4,6 +4,8 @@ import { sendWhatsAppMessage } from '@/lib/twilio'
 import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { log } from '@/lib/logger'
 import { getPublicBaseUrl } from '@/lib/public-url'
+import { signMediaPath } from '@/lib/media-signature'
+import { getSecret } from '@/lib/security'
 import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 
 export async function POST(req: NextRequest) {
@@ -56,8 +58,10 @@ export async function POST(req: NextRequest) {
   } else if (conv.customer_phone) {
     // Build public media URLs for Twilio
     const publicBase = getPublicBaseUrl()
+    // Signed, temporary links: Twilio fetches them without a login cookie
     const mediaUrls = media?.length && publicBase
-      ? media.map(m => `${publicBase.replace(/\/$/, '')}/api/media/${m.id}?type=${encodeURIComponent(m.contentType)}`)
+      ? await Promise.all(media.map(async m =>
+          `${publicBase.replace(/\/$/, '')}/api/media/${encodeURIComponent(m.id)}?type=${encodeURIComponent(m.contentType)}&${await signMediaPath(m.id, getSecret())}`))
       : undefined
 
     try {

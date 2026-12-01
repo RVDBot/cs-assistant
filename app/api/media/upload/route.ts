@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import path from 'path'
 import fs from 'fs'
+import { UPLOAD_TYPES } from '@/lib/file-types'
 
 const MEDIA_DIR = path.join(
   path.dirname(process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'cs-assistant.db')),
@@ -15,8 +16,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'No file provided' }, { status: 400 })
   }
 
-  // Only allow images and videos
-  if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+  // Only photos and videos WhatsApp can carry; no svg (it can contain scripts)
+  if (!UPLOAD_TYPES.has(file.type)) {
     return NextResponse.json({ error: 'Only images and videos allowed' }, { status: 400 })
   }
 

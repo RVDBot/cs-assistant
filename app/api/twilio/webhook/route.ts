@@ -4,10 +4,12 @@ import { getDb } from '@/lib/db'
 import { detectLanguage, translateToDutch } from '@/lib/claude'
 import { log } from '@/lib/logger'
 import { validateTwilioSignature } from '@/lib/security'
-import { webhookUrl } from '@/lib/twilio-guard'
+import { webhookUrl, alertDue } from '@/lib/twilio-guard'
 import { getPublicBaseUrl } from '@/lib/public-url'
 import { downloadAndStoreMedia } from '@/lib/media'
 import { sendPushToAllDevices } from '@/lib/push'
+
+let lastRefusedAlertAt: number | null = null
 
 const TWIML_EMPTY = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
 
@@ -20,7 +22,19 @@ export async function POST(req: NextRequest) {
   // Fail closed: without a public base URL the signature cannot be checked
   const signedUrl = webhookUrl(getPublicBaseUrl(), '/api/twilio/webhook')
   if (!signedUrl) {
-    log('error', 'twilio', 'Webhook geweigerd: stel de Basis-URL in (Instellingen) of BASE_URL', { ip: req.headers.get('x-forwarded-for') })
+    const message = 'WhatsApp-webhook geweigerd: stel de App URL in (Instellingen → WhatsApp) of BASE_URL'
+    log('error', 'twilio', message, { ip: req.headers.get('x-forwarded-for') })
+    console.error(`[twilio] ${message}`)
+    // Customers would wait unnoticed: tell the team's devices, at most once an hour
+    if (alertDue(lastRefusedAlertAt, Date.now())) {
+      lastRefusedAlertAt = Date.now()
+      sendPushToAllDevices({
+        title: 'WhatsApp-berichten worden geweigerd',
+        body: 'Stel de App URL in onder Instellingen → WhatsApp, anders komen klantberichten niet binnen.',
+        url: '/',
+        tag: 'webhook-refused',
+      }).catch(() => {})
+    }
     return new NextResponse('Forbidden', { status: 403 })
   }
   if (!validateTwilioSignature(signedUrl, params, signature)) {

@@ -198,12 +198,18 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
 
   async function save() {
     setSaving(true)
-    await fetch('/api/settings', {
+    // Another App URL or WooCommerce URL asks for Face ID / Touch ID first
+    const res = await withStepUp(() => fetch('/api/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings),
-    })
+    }))
     setSaving(false)
+    if (!res.ok) {
+      const { error } = await res.json().catch(() => ({ error: '' }))
+      alert(error === 'stepup_required' ? 'Niet bevestigd, de instellingen zijn niet opgeslagen.' : (error || 'Opslaan mislukt'))
+      return
+    }
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }

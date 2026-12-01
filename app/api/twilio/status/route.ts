@@ -20,7 +20,9 @@ export async function POST(req: NextRequest) {
   // Fail closed: without a public base URL the signature cannot be checked
   const signedUrl = webhookUrl(getPublicBaseUrl(), '/api/twilio/status')
   if (!signedUrl) {
-    log('error', 'twilio', 'Status webhook geweigerd: stel de Basis-URL in (Instellingen) of BASE_URL', { ip: req.headers.get('x-forwarded-for') })
+    const message = 'Twilio-statuswebhook geweigerd: stel de App URL in (Instellingen → WhatsApp) of BASE_URL'
+    log('error', 'twilio', message, { ip: req.headers.get('x-forwarded-for') })
+    console.error(`[twilio] ${message}`)
     return new NextResponse('Forbidden', { status: 403 })
   }
   if (!validateTwilioSignature(signedUrl, params, signature)) {

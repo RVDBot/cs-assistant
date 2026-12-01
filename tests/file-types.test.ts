@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { safeServeType, UPLOAD_TYPES, FILE_RESPONSE_CSP } from '../lib/file-types.ts'
+import { safeServeType, UPLOAD_TYPES, FILE_RESPONSE_CSP, fileResponseCsp } from '../lib/file-types.ts'
 
 test('types a browser could run as a page are served as plain downloads', () => {
   assert.equal(safeServeType('text/html'), 'application/octet-stream')
@@ -23,4 +23,10 @@ test('uploads are limited to photos and video, no svg', () => {
 
 test('file responses are sandboxed', () => {
   assert.equal(FILE_RESPONSE_CSP, "sandbox; default-src 'none'")
+})
+
+test('pdfs are not sandboxed, so the browser can still show them; everything else is', () => {
+  assert.equal(fileResponseCsp('application/pdf'), null)
+  assert.equal(fileResponseCsp('image/jpeg'), FILE_RESPONSE_CSP)
+  assert.equal(fileResponseCsp('application/octet-stream'), FILE_RESPONSE_CSP)
 })

@@ -21,8 +21,12 @@ const RP_NAME = 'CS Assistant'
 export function rpFromRequest(req: NextRequest): { rpID: string; origin: string } {
   const base = process.env.NODE_ENV === 'production' ? getPublicBaseUrl() : ''
   if (base) {
-    const url = new URL(base)
-    return { rpID: url.hostname, origin: url.origin }
+    try {
+      const url = new URL(base)
+      return { rpID: url.hostname, origin: url.origin }
+    } catch {
+      // An invalid base URL must not lock the owner out: fall back to the request
+    }
   }
   const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || 'localhost'
   const hostname = host.split(':')[0]

@@ -19,3 +19,11 @@ export function safeServeType(requested: string | null): string {
   const t = (requested || '').toLowerCase().split(';')[0].trim()
   return INLINE_TYPES.has(t) ? t : 'application/octet-stream'
 }
+
+/**
+ * The policy for a file response, or null for pdfs: browsers do not show a pdf in a
+ * sandboxed document. A pdf keeps its pinned type and nosniff, so it is never run as a page.
+ */
+export function fileResponseCsp(type: string): string | null {
+  return type === 'application/pdf' ? null : FILE_RESPONSE_CSP
+}

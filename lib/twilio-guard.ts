@@ -23,3 +23,8 @@ export function webhookUrl(base: string, path: string): string | null {
   if (!trimmed) return null
   return `${trimmed}${path}`
 }
+
+/** Alerts about refused webhooks go out at most once an hour. */
+export function alertDue(lastAlertAt: number | null, now: number): boolean {
+  return lastAlertAt === null || now - lastAlertAt >= 60 * 60 * 1000
+}

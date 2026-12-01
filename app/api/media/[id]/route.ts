@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import path from 'path'
 import fs from 'fs'
-import { safeServeType, FILE_RESPONSE_CSP } from '@/lib/file-types'
+import { safeServeType, fileResponseCsp } from '@/lib/file-types'
 
 const MEDIA_DIR = path.join(
   path.dirname(process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'cs-assistant.db')),
@@ -23,11 +23,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const content = fs.readFileSync(filePath)
+  const contentType = safeServeType(_req.nextUrl.searchParams.get('type'))
+  const csp = fileResponseCsp(contentType)
 
   return new NextResponse(content, {
     headers: {
-      'Content-Type': safeServeType(_req.nextUrl.searchParams.get('type')),
-      'Content-Security-Policy': FILE_RESPONSE_CSP,
+      'Content-Type': contentType,
+      ...(csp ? { 'Content-Security-Policy': csp } : {}),
       'Cache-Control': 'private, max-age=31536000, immutable',
       'X-Content-Type-Options': 'nosniff',
     },

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { useSwipeDismiss } from '@/components/useSwipeDismiss'
 import ConversationList from '@/components/ConversationList'
 import ChatWindow from '@/components/ChatWindow'
@@ -23,6 +23,7 @@ export default function Home() {
   const [selectedConvId, setSelectedConvId] = useState<number | null>(null)
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [showSettings, setShowSettings] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<'general' | undefined>(undefined)
   const [showContext, setShowContext] = useState(false)
   const [showKnowledge, setShowKnowledge] = useState(false)
   const [showLogs, setShowLogs] = useState(false)
@@ -32,6 +33,17 @@ export default function Home() {
   // Mobile navigation: 'list' or 'chat'
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
   const [showMobileAI, setShowMobileAI] = useState(false)
+
+  // After logging in with a recovery code the login page sends you to Security
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('settings') !== 'security') return
+    setSettingsTab('general')
+    setShowSettings(true)
+    params.delete('settings')
+    const rest = params.toString()
+    window.history.replaceState(null, '', rest ? `/?${rest}` : '/')
+  }, [])
 
   const handleConversationLoad = useCallback((conv: Conversation) => {
     setConversation(conv)
@@ -140,7 +152,8 @@ export default function Home() {
       {/* Modals */}
       {showSettings && (
         <Settings
-          onClose={() => setShowSettings(false)}
+          initialTab={settingsTab}
+          onClose={() => { setShowSettings(false); setSettingsTab(undefined) }}
           onOpenLogs={() => { setShowSettings(false); setShowLogs(true) }}
         />
       )}

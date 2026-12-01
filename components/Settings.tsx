@@ -3,6 +3,8 @@
 import Sheet from './Sheet'
 import { useState, useEffect } from 'react'
 import SignatureEditor from './SignatureEditor'
+import SecuritySettings from '@/components/SecuritySettings'
+import { withStepUp } from '@/components/stepUp'
 import { useRouter } from 'next/navigation'
 import { X, Save, Loader2, Eye, EyeOff, ExternalLink, LogOut, ScrollText, MessageSquare, Mail, Bot, ShoppingCart, BarChart3, Shield, ArrowLeft, ChevronRight, Plus, Pencil, Trash2, FileStack, Truck } from 'lucide-react'
 import { NotificationsSettings } from './NotificationsSettings'
@@ -51,6 +53,8 @@ function Field({ label, id, value, onChange, show, onToggle, placeholder }: {
 interface Props {
   onClose: () => void
   onOpenLogs?: () => void
+  /** Open on this tab (e.g. 'general' after logging in with a recovery code) */
+  initialTab?: Tab
 }
 
 type Tab = 'whatsapp' | 'templates' | 'email' | 'claude' | 'woocommerce' | 'general'
@@ -64,8 +68,8 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode }[] = [
   { id: 'general', label: 'Algemeen', icon: <Shield className="w-4 h-4" /> },
 ]
 
-export default function Settings({ onClose, onOpenLogs }: Props) {
-  const [activeTab, setActiveTab] = useState<Tab | null>(null)
+export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
+  const [activeTab, setActiveTab] = useState<Tab | null>(initialTab ?? null)
   const [settings, setSettings] = useState({
     twilio_account_sid: '',
     twilio_auth_token: '',
@@ -74,7 +78,6 @@ export default function Settings({ onClose, onOpenLogs }: Props) {
     anthropic_api_key: '',
     claude_model: 'auto',
     website_domain: '',
-    app_password: '',
     wc_store_url: '',
     wc_consumer_key: '',
     wc_consumer_secret: '',
@@ -85,7 +88,6 @@ export default function Settings({ onClose, onOpenLogs }: Props) {
   const [saved, setSaved] = useState(false)
   const [showToken, setShowToken] = useState(false)
   const [showKey, setShowKey] = useState(false)
-  const [showPassword, setShowPassword] = useState(false)
   const [showWcSecret, setShowWcSecret] = useState(false)
   const [showMyParcelKey, setShowMyParcelKey] = useState(false)
   const [webhookUrl, setWebhookUrl] = useState('')
@@ -675,11 +677,17 @@ export default function Settings({ onClose, onOpenLogs }: Props) {
                           onClick={async () => {
                             const method = editingAccount.id ? 'PUT' : 'POST'
                             const payload = editingAccount.id ? editingAccount : { ...editingAccount }
-                            await fetch('/api/email/accounts', {
+                            // A new account or another mail server asks for Face ID / Touch ID first
+                            const res = await withStepUp(() => fetch('/api/email/accounts', {
                               method,
                               headers: { 'Content-Type': 'application/json' },
                               body: JSON.stringify(payload),
-                            })
+                            }))
+                            if (!res.ok) {
+                              const { error } = await res.json().catch(() => ({ error: '' }))
+                              alert(error === 'stepup_required' ? 'Niet bevestigd, het account is niet opgeslagen.' : (error || 'Opslaan mislukt'))
+                              return
+                            }
                             await fetchEmailAccounts()
                             setEditingAccount(null)
                             setShowImapPass(false)
@@ -995,16 +1003,7 @@ export default function Settings({ onClose, onOpenLogs }: Props) {
 
                   <section className="space-y-4">
                     <h3 className="text-text-primary font-medium text-sm">Beveiliging</h3>
-                    <Field
-                      label="App wachtwoord"
-                      id="app_password"
-                      value={settings.app_password}
-                      onChange={v => setSettings(p => ({ ...p, app_password: v }))}
-                      show={showPassword}
-                      onToggle={() => setShowPassword(!showPassword)}
-                      placeholder="Stel een wachtwoord in"
-                    />
-                    <p className="text-text-tertiary text-[11px]">Stel dit in om de app te beveiligen. Laat leeg om beveiliging uit te schakelen.</p>
+                    <SecuritySettings />
                   </section>
                 </>
               )}

@@ -578,7 +578,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                 </div>
               )}
               <div className={`flex ${isInbound ? 'justify-start' : 'justify-end'} mb-1`}>
-                <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} px-3 py-2 rounded-lg`}>
+                {/* An email in its frame cannot size the bubble to its text, so it gets the full width */}
+                <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound && msg.channel === 'email' && msg.email_html ? 'w-full' : ''} ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} px-3 py-2 rounded-lg`}>
                   {/* Outbound: show Dutch toggle (internal note for CS) */}
                   {outboundHasDutch && (
                     <div className="mb-1">

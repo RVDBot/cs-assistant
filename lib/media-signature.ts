@@ -36,3 +36,22 @@ export async function verifyMediaSignature(id: string, exp: string | null, sig: 
     return false
   }
 }
+
+const MEDIA_PREFIX = '/api/media/'
+
+/** The media id in '/api/media/<id>' or '/api/media/<id>/<file name>'. */
+export function mediaIdFromPath(pathname: string): string | null {
+  if (!pathname.startsWith(MEDIA_PREFIX)) return null
+  const segment = pathname.slice(MEDIA_PREFIX.length).split('/')[0]
+  if (!segment) return null
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return null
+  }
+}
+
+/** '/api/media/<id>', with a readable file name after it when given (shown by WhatsApp). */
+export function mediaPath(id: string, name?: string): string {
+  return `${MEDIA_PREFIX}${encodeURIComponent(id)}${name ? `/${encodeURIComponent(name)}` : ''}`
+}

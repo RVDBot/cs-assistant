@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { safeServeType, UPLOAD_TYPES, FILE_RESPONSE_CSP, fileResponseCsp } from '../lib/file-types.ts'
+import { safeServeType, UPLOAD_TYPES, FILE_RESPONSE_CSP, fileResponseCsp, isSafeMediaId } from '../lib/file-types.ts'
 
 test('types a browser could run as a page are served as plain downloads', () => {
   assert.equal(safeServeType('text/html'), 'application/octet-stream')
@@ -29,4 +29,9 @@ test('pdfs are not sandboxed, so the browser can still show them; everything els
   assert.equal(fileResponseCsp('application/pdf'), null)
   assert.equal(fileResponseCsp('image/jpeg'), FILE_RESPONSE_CSP)
   assert.equal(fileResponseCsp('application/octet-stream'), FILE_RESPONSE_CSP)
+})
+
+test('a media id that could reach another file is never accepted', () => {
+  for (const bad of ['../cs-assistant.db', 'a/b', 'a\\b', '', '.', '..']) assert.equal(isSafeMediaId(bad), false, bad)
+  assert.equal(isSafeMediaId('1764700000000-ab12cd34.pdf'), true)
 })

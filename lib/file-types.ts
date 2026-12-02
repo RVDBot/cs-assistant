@@ -27,3 +27,8 @@ export function safeServeType(requested: string | null): string {
 export function fileResponseCsp(type: string): string | null {
   return type === 'application/pdf' ? null : FILE_RESPONSE_CSP
 }
+
+/** A media id is a plain file name in the media folder: nothing that reaches another file. */
+export function isSafeMediaId(id: string): boolean {
+  return !!id && id !== '.' && id !== '..' && !/[\\/]/.test(id) && !id.includes('..')
+}

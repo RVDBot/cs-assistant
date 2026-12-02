@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
+import { getProvider } from '@/lib/whatsapp'
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   // Mark as read
   db.prepare('UPDATE conversations SET unread_count = 0 WHERE id = ?').run(idNum)
 
-  return NextResponse.json({ conversation: conv, messages })
+  return NextResponse.json({ conversation: conv, messages, provider: getProvider() })
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus, Clock } from 'lucide-react'
+import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus, Clock, Smile, Reply } from 'lucide-react'
 import { statusInfo, statusErrorText } from '@/lib/message-status'
 import { parseDbDate } from '@/lib/utils'
 import OrdersModal from '@/components/OrdersModal'
@@ -31,6 +31,8 @@ interface Message {
   template_id?: number | null
   status_at?: string | null
   status_error?: string | null
+  twilio_sid?: string | null
+  reply_to?: string | null
 }
 
 interface Conversation {
@@ -97,6 +99,11 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [sending, setSending] = useState(false)
   const [showMenu, setShowMenu] = useState(false)
   const [showOrders, setShowOrders] = useState(false)
+  // WhatsApp via Meta: reactions, replying to a specific message, blue ticks and "typt…"
+  const [provider, setProvider] = useState<'twilio' | 'meta'>('twilio')
+  const [replyTo, setReplyTo] = useState<{ sid: string; text: string } | null>(null)
+  const [reactPickerFor, setReactPickerFor] = useState<number | null>(null)
+  const lastTypingAt = useRef(0)
   const [showTodo, setShowTodo] = useState(false)
   const [orderCount, setOrderCount] = useState<number>(0)
   const [sendChannel, setSendChannel] = useState<'whatsapp' | 'email'>('whatsapp')
@@ -207,7 +214,12 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       const data = await res.json()
       setConversation(data.conversation)
       setMessages(data.messages)
+      setProvider(data.provider === 'meta' ? 'meta' : 'twilio')
       onConversationLoad?.(data.conversation)
+      // The owner is looking at it: blue ticks for the customer (the server sends them once per message)
+      if (data.provider === 'meta' && document.visibilityState === 'visible') {
+        fetch('/api/whatsapp/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation_id: data.conversation.id }) }).catch(() => {})
+      }
     } catch (e) {
       console.error(e)
     } finally {
@@ -241,6 +253,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     setTemplateVars({})
     // An invoice belongs to this customer: never carry it into another conversation
     setAttachedMedia([])
+    setReplyTo(null)
+    setReactPickerFor(null)
     load()
     // Fetch order count from DB (no WC API call)
     fetch(`/api/orders?conversation_id=${conversationId}&count=1`)
@@ -327,6 +341,23 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     setTimeout(() => inputRef.current?.focus(), 50)
   }
 
+  const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏']
+
+  /** React to a customer's message; the same emoji again takes it back. */
+  async function react(msg: Message, emoji: string) {
+    const current: string[] = (() => { try { return JSON.parse(msg.reactions || '[]') } catch { return [] } })()
+    setReactPickerFor(null)
+    const res = await fetch('/api/whatsapp/react', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message_id: msg.id, emoji: current.includes(emoji) ? '' : emoji }),
+    }).catch(() => null)
+    if (!res?.ok) {
+      const data = await res?.json().catch(() => ({}))
+      alert(`Reageren mislukt: ${data?.error || 'geen verbinding'}`)
+    }
+    await load()
+  }
+
   async function sendManual() {
     if (!conversation || (!manualText.trim() && !attachedFiles.length && !attachedMedia.length) || sending) return
     setSending(true)
@@ -356,12 +387,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           content: manualText.trim(),
           channel: sendChannel,
           ...(media?.length ? { media } : {}),
+          ...(replyTo && sendChannel === 'whatsapp' ? { reply_to: replyTo.sid } : {}),
         }),
       })
       if (res.ok) {
         setManualText('')
         setAttachedFiles([])
         setAttachedMedia([])
+        setReplyTo(null)
         onMessageSent?.()
         await load()
       }
@@ -605,9 +638,18 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   </span>
                 </div>
               )}
-              <div className={`flex ${isInbound ? 'justify-start' : 'justify-end'} mb-1`}>
+              <div className={`group flex ${isInbound ? 'justify-start' : 'justify-end'} mb-1`}>
                 {/* An email in its frame cannot size the bubble to its text, so it gets the full width */}
                 <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound && msg.channel === 'email' && msg.email_html ? 'w-full' : ''} ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} px-3 py-2 rounded-lg`}>
+                  {/* A reply to a specific message: show what it refers to */}
+                  {msg.reply_to && (() => {
+                    const quoted = messages.find(m => m.twilio_sid === msg.reply_to)
+                    return (
+                      <div className={`mb-1.5 border-l-2 pl-2 text-xs line-clamp-2 ${isInbound ? 'border-accent text-text-secondary' : 'border-white/60 text-white/80'}`}>
+                        {quoted ? (quoted.content_customer_lang || quoted.content) : 'Antwoord op een eerder bericht'}
+                      </div>
+                    )
+                  })()}
                   {/* Outbound: show Dutch toggle (internal note for CS) */}
                   {outboundHasDutch && (
                     <div className="mb-1">
@@ -769,6 +811,36 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                     </div>
                   )}
                 </div>
+                {provider === 'meta' && msg.channel !== 'email' && msg.twilio_sid?.startsWith('wamid.') && (
+                  <div className={`relative flex items-center self-center px-1 ${isInbound ? '' : 'order-first'}`}>
+                    {isInbound && (
+                      <button
+                        onClick={() => setReactPickerFor(reactPickerFor === msg.id ? null : msg.id)}
+                        aria-label="Reageren" title="Reageren"
+                        className="touch-visible w-9 h-9 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-primary hover:bg-surface-2 opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        <Smile className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      onClick={() => { setReplyTo({ sid: msg.twilio_sid!, text: (isInbound ? msg.content : outboundText) || '' }); inputRef.current?.focus() }}
+                      aria-label="Beantwoorden" title="Beantwoorden"
+                      className="touch-visible w-9 h-9 flex items-center justify-center rounded-full text-text-tertiary hover:text-text-primary hover:bg-surface-2 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Reply className="w-4 h-4" />
+                    </button>
+                    {reactPickerFor === msg.id && (
+                      <div className="absolute bottom-full mb-1 left-0 z-20 flex gap-0.5 bg-surface-1 border border-border rounded-full shadow-lg px-1.5 py-1">
+                        {REACTIONS.map(e => (
+                          <button key={e} onClick={() => react(msg, e)} aria-label={`Reageer met ${e}`}
+                            className={`text-lg w-9 h-9 rounded-full hover:bg-surface-2 ${reactions.includes(e) ? 'bg-accent-subtle' : ''}`}>
+                            {e}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
               {status && (status.kind === 'failed' || status.kind === 'notSent') && (
                 <div className="flex justify-end -mt-0.5 mb-1.5">
@@ -909,6 +981,18 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           onDragLeave={() => setDragging(false)}
           onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files) }}
         >
+          {/* Replying to a specific message */}
+          {replyTo && sendChannel === 'whatsapp' && (
+            <div className="px-4 pt-3">
+              <div className="flex items-center gap-2 border-l-2 border-accent bg-surface-2 rounded-r-lg pl-3 pr-1 text-xs text-text-secondary">
+                <Reply className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate flex-1">{replyTo.text}</span>
+                <button onClick={() => setReplyTo(null)} aria-label="Niet meer beantwoorden" className="w-9 h-9 flex items-center justify-center text-text-tertiary hover:text-text-primary">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {/* Attached file previews */}
           {(attachedFiles.length > 0 || attachedMedia.length > 0) && (
             <div className="px-4 pt-3 flex gap-2 flex-wrap">
@@ -972,7 +1056,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             <textarea
               ref={inputRef}
               value={manualText}
-              onChange={e => setManualText(e.target.value)}
+              onChange={e => {
+                setManualText(e.target.value)
+                // "typt…" for the customer, at most every 20 seconds
+                if (provider === 'meta' && sendChannel === 'whatsapp' && e.target.value && conversation && Date.now() - lastTypingAt.current > 20_000) {
+                  lastTypingAt.current = Date.now()
+                  fetch('/api/whatsapp/typing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversation_id: conversation.id }) }).catch(() => {})
+                }
+              }}
               onKeyDown={handleKeyDown}
               onPaste={e => {
                 const files = Array.from(e.clipboardData.items)

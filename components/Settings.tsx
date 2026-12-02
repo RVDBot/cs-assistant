@@ -6,6 +6,7 @@ import SignatureEditor from './SignatureEditor'
 import SecuritySettings from '@/components/SecuritySettings'
 import RecoverMissed from '@/components/RecoverMissed'
 import MetaWhatsAppSettings from '@/components/MetaWhatsAppSettings'
+import MetaTemplates from '@/components/MetaTemplates'
 import { withStepUp } from '@/components/stepUp'
 import { useRouter } from 'next/navigation'
 import { X, Save, Loader2, Eye, EyeOff, ExternalLink, LogOut, ScrollText, MessageSquare, Mail, Bot, ShoppingCart, BarChart3, Shield, ArrowLeft, ChevronRight, Plus, Pencil, Trash2, FileStack, Truck } from 'lucide-react'
@@ -365,8 +366,9 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                 </>
               )}
 
-              {/* Templates tab */}
-              {contentTab === 'templates' && (
+              {/* Templates tab: via Meta its own templates, otherwise the Twilio Content SIDs */}
+              {contentTab === 'templates' && settings.whatsapp_provider === 'meta' && <MetaTemplates />}
+              {contentTab === 'templates' && settings.whatsapp_provider !== 'meta' && (
                 <>
                   {editingTemplate ? (
                     <>

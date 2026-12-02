@@ -136,3 +136,19 @@ test('a template body may not start or end with a variable and numbers them from
 test('the six shop languages are offered', () => {
   assert.deepEqual(TEMPLATE_LANGUAGES.map(l => l.code), ['nl', 'en', 'de', 'fr', 'es', 'it'])
 })
+
+test('a template goes out in the customer\'s language, else English, else the source language', async () => {
+  const { pickTemplateLanguage } = await import('../lib/meta-format.ts')
+  assert.equal(pickTemplateLanguage(['nl', 'en', 'de'], 'de', 'nl'), 'de')
+  assert.equal(pickTemplateLanguage(['nl', 'en'], 'fr', 'nl'), 'en')
+  assert.equal(pickTemplateLanguage(['nl'], 'fr', 'nl'), 'nl')
+  assert.equal(pickTemplateLanguage(['it'], 'fr', 'nl'), 'it')
+  assert.equal(pickTemplateLanguage([], 'fr', 'nl'), null)
+})
+
+test('the variables of a template body are found and filled in', async () => {
+  const { templateVariables, fillTemplate } = await import('../lib/meta-format.ts')
+  assert.deepEqual(templateVariables('Hoi {{1}}, je bestelling {{2}} is {{1}}.'), ['1', '2'])
+  assert.equal(fillTemplate('Hoi {{1}}, bestelling {{2}}.', { '1': 'Sanne', '2': '#1234' }), 'Hoi Sanne, bestelling #1234.')
+  assert.equal(fillTemplate('Hoi {{1}}.', {}), 'Hoi {{1}}.')
+})

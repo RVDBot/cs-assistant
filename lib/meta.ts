@@ -157,17 +157,17 @@ export async function testMetaConnection(): Promise<{ number: string; name: stri
   }
 }
 
-export interface MetaTemplateInfo { id: string; name: string; language: string; status: string; category?: string; rejected_reason?: string }
+export interface MetaTemplateInfo { id: string; name: string; language: string; status: string; category?: string; rejected_reason?: string; components?: Array<{ type: string; text?: string }> }
 
 export async function listMetaTemplates(): Promise<MetaTemplateInfo[]> {
   const { wabaId } = requireConfig('token', 'wabaId')
   const all: MetaTemplateInfo[] = []
-  let path: string | null = `${wabaId}/message_templates?fields=id,name,language,status,category,rejected_reason&limit=100`
+  let path: string | null = `${wabaId}/message_templates?fields=id,name,language,status,category,rejected_reason,components&limit=100`
   for (let page = 0; path && page < 20; page++) {
     const data: { data?: MetaTemplateInfo[]; paging?: { cursors?: { after?: string }; next?: string } } = await graph(path)
     all.push(...(data.data || []))
     const after = data.paging?.next ? data.paging?.cursors?.after : undefined
-    path = after ? `${wabaId}/message_templates?fields=id,name,language,status,category,rejected_reason&limit=100&after=${encodeURIComponent(after)}` : null
+    path = after ? `${wabaId}/message_templates?fields=id,name,language,status,category,rejected_reason,components&limit=100&after=${encodeURIComponent(after)}` : null
   }
   return all
 }
@@ -180,4 +180,10 @@ export async function createMetaTemplate(t: { name: string; language: string; ca
     json: { name: t.name, language: t.language, category: t.category, components: [component] },
   })
   return { id: data.id || '', status: data.status || 'PENDING' }
+}
+
+/** Deletes a template (all its languages) at Meta. */
+export async function deleteMetaTemplate(name: string): Promise<void> {
+  const { wabaId } = requireConfig('token', 'wabaId')
+  await graph(`${wabaId}/message_templates?name=${encodeURIComponent(name)}`, { method: 'DELETE' })
 }

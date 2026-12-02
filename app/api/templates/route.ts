@@ -1,8 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { validateVariants } from '@/lib/wa-templates'
+import { getProvider } from '@/lib/whatsapp'
+import { listTemplates } from '@/lib/meta-templates'
 
 export async function GET() {
+  // Via Meta the template picker shows Meta's templates, with only the approved languages
+  if (getProvider() === 'meta') {
+    return NextResponse.json(listTemplates()
+      .map(t => ({
+        id: t.id, name: t.name, description: null, created_at: t.created_at,
+        variables: t.variables.map(v => ({ key: v.key, label: v.label })),
+        variants: t.languages.filter(l => l.status === 'APPROVED').map(l => ({ id: l.id, language: l.language, content_sid: '', preview: l.body })),
+      }))
+      .filter(t => t.variants.length > 0))
+  }
   const db = getDb()
   const templates = db.prepare('SELECT * FROM wa_templates ORDER BY created_at DESC').all() as {
     id: number; name: string; description: string | null; variables: string; created_at: string

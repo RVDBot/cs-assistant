@@ -220,3 +220,19 @@ export function checkTemplateBody(text: string): string | null {
   }
   return null
 }
+
+/** The variable numbers in a template body, in order: '1', '2', … */
+export function templateVariables(body: string): string[] {
+  return [...new Set((body.match(/\{\{(\d+)\}\}/g) || []).map(p => p.slice(2, -2)))].sort((a, b) => Number(a) - Number(b))
+}
+
+/** The body with the given values in place of {{n}} (unknown ones stay as they are). */
+export function fillTemplate(body: string, values: Record<string, string>): string {
+  return body.replace(/\{\{(\d+)\}\}/g, (match, n) => values[n] ?? match)
+}
+
+/** Which approved language a customer gets: theirs, else English, else the source language, else any. */
+export function pickTemplateLanguage(approved: string[], customerLanguage: string, sourceLanguage: string): string | null {
+  for (const lang of [customerLanguage, 'en', sourceLanguage]) if (approved.includes(lang)) return lang
+  return approved[0] ?? null
+}

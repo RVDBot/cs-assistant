@@ -236,3 +236,12 @@ export function pickTemplateLanguage(approved: string[], customerLanguage: strin
   for (const lang of [customerLanguage, 'en', sourceLanguage]) if (approved.includes(lang)) return lang
   return approved[0] ?? null
 }
+
+/**
+ * The phone number in a conversation key ('whatsapp:+316…' → '+316…'), or null for a customer
+ * known only by Meta's business-scoped id ('whatsapp:NL.…') or without a key.
+ */
+export function phoneFromCustomerKey(key: string | null | undefined): string | null {
+  const value = (key || '').replace(/^whatsapp:/i, '').replace(/[\s\-()]/g, '')
+  return /^\+?\d{6,}$/.test(value) ? value : null
+}

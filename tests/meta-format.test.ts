@@ -152,3 +152,13 @@ test('the variables of a template body are found and filled in', async () => {
   assert.equal(fillTemplate('Hoi {{1}}, bestelling {{2}}.', { '1': 'Sanne', '2': '#1234' }), 'Hoi Sanne, bestelling #1234.')
   assert.equal(fillTemplate('Hoi {{1}}.', {}), 'Hoi {{1}}.')
 })
+
+test('a conversation key only yields a phone number when it is one', async () => {
+  const { phoneFromCustomerKey } = await import('../lib/meta-format.ts')
+  assert.equal(phoneFromCustomerKey('whatsapp:+31612345678'), '+31612345678')
+  assert.equal(phoneFromCustomerKey('whatsapp:+31 6 1234 5678'), '+31612345678')
+  assert.equal(phoneFromCustomerKey('+31612345678'), '+31612345678')
+  assert.equal(phoneFromCustomerKey('whatsapp:NL.13491208655302741918'), null)
+  assert.equal(phoneFromCustomerKey(''), null)
+  assert.equal(phoneFromCustomerKey(null), null)
+})

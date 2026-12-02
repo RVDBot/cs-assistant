@@ -1,4 +1,5 @@
 import { getDb } from './db'
+import { phoneFromCustomerKey } from './meta-format'
 
 function getCredentials() {
   const db = getDb()
@@ -215,8 +216,9 @@ export async function getOrderById(orderId: number): Promise<WcOrder | null> {
 }
 
 export async function searchByPhone(phone: string): Promise<WcOrder[]> {
-  // Clean phone: remove whatsapp: prefix and spaces
-  const cleaned = phone.replace(/^whatsapp:/i, '').replace(/\s+/g, '')
+  // A customer known only by Meta's business-scoped id has no phone number to search for
+  const cleaned = phoneFromCustomerKey(phone)
+  if (!cleaned) return []
 
   // Build phone variants to try: +31612345678, 31612345678, 0612345678, 06 12345678
   const variants: string[] = [cleaned]

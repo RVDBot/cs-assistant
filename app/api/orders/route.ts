@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { phoneFromCustomerKey } from '@/lib/meta-format'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
 import {
@@ -236,10 +237,11 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 3. Search by phone number
-    if (!foundEmail) {
-      const phoneResults = await searchByPhone(conv.customer_phone)
-      const convPhone = (conv.customer_phone || '').replace(/^whatsapp:/i, '').replace(/[\s\-()]/g, '')
+    // 3. Search by phone number (not for a customer known only by Meta's business-scoped id)
+    const customerPhone = phoneFromCustomerKey(conv.customer_phone)
+    if (!foundEmail && customerPhone) {
+      const phoneResults = await searchByPhone(customerPhone)
+      const convPhone = customerPhone
       // Only accept results where the billing phone actually matches
       const phoneMatched = phoneResults.filter(o => {
         if (dismissedIds.has(o.id)) return false
@@ -267,8 +269,8 @@ export async function GET(req: NextRequest) {
         const sources: string[] = [matchSource]
         // Check if this specific order also matches by phone or order number
         const billingPhone = (order.billing.phone || '').replace(/[\s\-()]/g, '')
-        const convPhone = (conv.customer_phone || '').replace(/^whatsapp:/i, '').replace(/\s+/g, '')
-        if (billingPhone && (billingPhone.includes(convPhone) || convPhone.includes(billingPhone))) {
+        // Without a phone number nothing matches by phone (an empty string is part of every number)
+        if (customerPhone && billingPhone && (billingPhone.includes(customerPhone) || customerPhone.includes(billingPhone))) {
           if (!sources.includes('phone')) sources.push('phone')
         }
         if (detectedOrderNumbers.some(n => order.number.toUpperCase().includes(n) || n.includes(order.number.toUpperCase()))) {

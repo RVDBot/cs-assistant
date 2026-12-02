@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { sendWhatsAppMessage } from '@/lib/twilio'
+import { sendWhatsAppText, providerName, providerLogCategory } from '@/lib/whatsapp'
 import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 import { log } from '@/lib/logger'
@@ -49,11 +49,11 @@ export async function POST(req: NextRequest) {
     }
   } else if (conv.customer_phone) {
     try {
-      twilioSid = await sendWhatsAppMessage(conv.customer_phone, answer_customer_lang)
-      log('info', 'twilio', 'Bericht verstuurd via Twilio', { sid: twilioSid, to: conv.customer_phone }, conversation_id)
+      twilioSid = await sendWhatsAppText(conv.customer_phone, answer_customer_lang)
+      log('info', providerLogCategory(), `Bericht verstuurd via ${providerName()}`, { sid: twilioSid, to: conv.customer_phone }, conversation_id)
     } catch (e) {
-      console.error('Twilio send error:', e)
-      log('error', 'twilio', 'Versturen via Twilio mislukt', { error: String(e), to: conv.customer_phone }, conversation_id)
+      console.error('WhatsApp send error:', e)
+      log('error', providerLogCategory(), `Versturen via ${providerName()} mislukt`, { error: String(e), to: conv.customer_phone }, conversation_id)
     }
   }
 

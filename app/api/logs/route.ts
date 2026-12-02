@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 
 const VALID_LEVELS = ['info', 'warn', 'error']
-const VALID_CATEGORIES = ['bericht', 'ai', 'twilio', 'systeem']
+const VALID_CATEGORIES = ['bericht', 'ai', 'twilio', 'whatsapp', 'systeem']
 
 export async function GET(req: NextRequest) {
   const db = getDb()

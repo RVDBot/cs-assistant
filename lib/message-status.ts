@@ -57,3 +57,8 @@ export function statusErrorText(code: string | null | undefined): string {
   if (!code) return ''
   return ERRORS[code] || `foutcode ${code}`
 }
+
+/** The provider's error code in a send error ("… (code 131047)"), to show the reason. */
+export function errorCodeFrom(message: string): string | null {
+  return message.match(/\(code (\d+)\)/)?.[1] ?? null
+}

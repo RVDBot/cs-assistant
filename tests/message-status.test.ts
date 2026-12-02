@@ -52,3 +52,9 @@ test('Meta error codes get a reason too', () => {
   assert.match(statusErrorText('131049'), /marketing/)
   assert.match(statusErrorText('130429'), /te veel/)
 })
+
+test('the error code is read from a provider error message', async () => {
+  const { errorCodeFrom } = await import('../lib/message-status.ts')
+  assert.equal(errorCodeFrom('Meta: Re-engagement message (code 131047)'), '131047')
+  assert.equal(errorCodeFrom('Twilio credentials not configured'), null)
+})

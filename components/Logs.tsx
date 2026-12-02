@@ -27,6 +27,7 @@ const CATEGORY_STYLES: Record<string, string> = {
   bericht: 'text-accent',
   ai:      'text-purple-600',
   twilio:  'text-orange-600',
+  whatsapp: 'text-green-600',
   systeem: 'text-text-tertiary',
 }
 
@@ -140,6 +141,7 @@ export default function Logs({ onClose }: Props) {
             <option value="bericht">Berichten</option>
             <option value="ai">AI</option>
             <option value="twilio">Twilio</option>
+            <option value="whatsapp">WhatsApp (Meta)</option>
             <option value="systeem">Systeem</option>
           </select>
         </div>

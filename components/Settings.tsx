@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react'
 import SignatureEditor from './SignatureEditor'
 import SecuritySettings from '@/components/SecuritySettings'
 import RecoverMissed from '@/components/RecoverMissed'
+import MetaWhatsAppSettings from '@/components/MetaWhatsAppSettings'
 import { withStepUp } from '@/components/stepUp'
 import { useRouter } from 'next/navigation'
 import { X, Save, Loader2, Eye, EyeOff, ExternalLink, LogOut, ScrollText, MessageSquare, Mail, Bot, ShoppingCart, BarChart3, Shield, ArrowLeft, ChevronRight, Plus, Pencil, Trash2, FileStack, Truck } from 'lucide-react'
@@ -83,6 +84,12 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
     wc_consumer_key: '',
     wc_consumer_secret: '',
     myparcel_api_key: '',
+    whatsapp_provider: '',
+    meta_access_token: '',
+    meta_app_secret: '',
+    meta_phone_number_id: '',
+    meta_waba_id: '',
+    meta_verify_token: '',
   })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -280,8 +287,12 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
               {/* WhatsApp tab */}
               {contentTab === 'whatsapp' && (
                 <>
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-text-primary font-medium text-sm">Twilio WhatsApp</h3>
+                  <MetaWhatsAppSettings
+                    values={settings}
+                    onChange={(key, value) => setSettings(p => ({ ...p, [key]: value }))}
+                  />
+                  <div className="flex items-center justify-between pt-4 border-t border-border">
+                    <h3 className="text-text-primary font-medium text-sm">Twilio WhatsApp{settings.whatsapp_provider === 'meta' ? ' (niet actief)' : ''}</h3>
                     <a
                       href="https://console.twilio.com"
                       target="_blank"
@@ -350,7 +361,7 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                       <p className="text-text-tertiary text-[11px]">Wordt automatisch meegestuurd bij elk uitgaand bericht voor bezorgd/gelezen status.</p>
                     </div>
                   )}
-                  <RecoverMissed />
+                  {settings.whatsapp_provider !== 'meta' && <RecoverMissed />}
                 </>
               )}
 

@@ -392,6 +392,12 @@ function initSchema(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_todos_open ON todos(done, created_at);
   `)
+  // Shipping to-do's: ship NULL = from before this existed (the title decides), 0/1 = set.
+  // ship_address is a JSON ShipAddress (lib/shipping.ts); the label columns mark a printed label.
+  try { db.exec(`ALTER TABLE todos ADD COLUMN ship INTEGER`) } catch {}
+  try { db.exec(`ALTER TABLE todos ADD COLUMN ship_address TEXT`) } catch {}
+  try { db.exec(`ALTER TABLE todos ADD COLUMN label_shipment_id INTEGER`) } catch {}
+  try { db.exec(`ALTER TABLE todos ADD COLUMN label_printed_at DATETIME`) } catch {}
 
   // Migrate old single-account settings to email_accounts table
   try {

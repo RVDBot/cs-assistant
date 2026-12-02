@@ -205,6 +205,9 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_subject TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_message_id TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_in_reply_to TEXT`) } catch {}
+  // Delivery status details from Twilio: when the status last changed, and why it failed
+  try { db.exec(`ALTER TABLE messages ADD COLUMN status_at TEXT`) } catch {}
+  try { db.exec(`ALTER TABLE messages ADD COLUMN status_error TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_account_id INTEGER`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_html TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_cc TEXT`) } catch {}

@@ -1,6 +1,7 @@
 'use client'
 
 import Sheet from './Sheet'
+import { parseDbDate } from '@/lib/utils'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { X, ScrollText, RefreshCw, Trash2, Loader2, Search } from 'lucide-react'
 import { formatPhone } from '@/lib/utils'
@@ -166,7 +167,7 @@ export default function Logs({ onClose }: Props) {
                   {/* Top row on mobile: time + badges */}
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="text-text-tertiary">
-                      {new Date(entry.created_at).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                      {parseDbDate(entry.created_at).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                     </span>
                     <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${LEVEL_STYLES[entry.level] || 'text-text-tertiary'}`}>
                       {entry.level}

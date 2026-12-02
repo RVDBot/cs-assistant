@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus } from 'lucide-react'
+import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus, Clock } from 'lucide-react'
+import { statusInfo, statusErrorText } from '@/lib/message-status'
+import { parseDbDate } from '@/lib/utils'
 import OrdersModal from '@/components/OrdersModal'
 import Sheet from '@/components/Sheet'
 import TodoSheet from '@/components/TodoSheet'
@@ -27,6 +29,8 @@ interface Message {
   email_attachments?: string | null
   media_url?: string | null
   template_id?: number | null
+  status_at?: string | null
+  status_error?: string | null
 }
 
 interface Conversation {
@@ -376,6 +380,9 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     }
   }
 
+  // The latest outgoing message shows its status in words: "did the customer get it?"
+  const lastOutboundId = [...messages].reverse().find(m => m.direction === 'outbound')?.id
+
   if (!conversationId) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-surface-0">
@@ -579,7 +586,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         )}
         {messages.map((msg, i) => {
           const isInbound = msg.direction === 'inbound'
-          const showDate = i === 0 || new Date(messages[i - 1].sent_at).toDateString() !== new Date(msg.sent_at).toDateString()
+          const status = isInbound ? null : statusInfo(msg.status, msg.channel || 'whatsapp')
+          const showDate = i === 0 || parseDbDate(messages[i - 1].sent_at).toDateString() !== parseDbDate(msg.sent_at).toDateString()
           const reactions: string[] = (() => { try { return JSON.parse(msg.reactions || '[]') } catch { return [] } })()
 
           // For outbound messages: show content_customer_lang (what was sent to customer)
@@ -593,7 +601,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               {showDate && (
                 <div className="flex justify-center my-3">
                   <span className="bg-surface-2 text-text-tertiary text-xs px-3 py-1 rounded-full">
-                    {new Date(msg.sent_at).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' })}
+                    {parseDbDate(msg.sent_at).toLocaleDateString('nl-NL', { weekday: 'long', day: 'numeric', month: 'long' })}
                   </span>
                 </div>
               )}
@@ -740,11 +748,15 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                       <MessageSquare className={`w-2.5 h-2.5 ${isInbound ? 'text-text-tertiary' : 'text-white/60'}`} />
                     )}
                     <span className={`text-[10px] ${isInbound ? 'text-text-tertiary' : 'text-white/60'}`}>{formatTime(msg.sent_at)}</span>
-                    {!isInbound && (
-                      msg.status === 'read' ? <CheckCheck className="w-3 h-3 text-white" /> :
-                      msg.status === 'delivered' ? <CheckCheck className="w-3 h-3 text-white/60" /> :
-                      msg.status === 'demo' ? <Check className="w-3 h-3 text-yellow-300" /> :
-                      <Check className="w-3 h-3 text-white/60" />
+                    {status && (
+                      <span title={status.label} aria-label={status.label}>
+                        {status.kind === 'read' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-300" /> :
+                          status.kind === 'delivered' ? <CheckCheck className="w-3 h-3 text-white/70" /> :
+                          status.kind === 'pending' ? <Clock className="w-3 h-3 text-white/60" /> :
+                          status.kind === 'failed' ? <AlertTriangle className="w-3 h-3 text-red-200" /> :
+                          status.kind === 'notSent' ? <AlertTriangle className="w-3 h-3 text-yellow-300" /> :
+                          <Check className="w-3 h-3 text-white/70" />}
+                      </span>
                     )}
                   </div>
 
@@ -758,6 +770,20 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   )}
                 </div>
               </div>
+              {status && (status.kind === 'failed' || status.kind === 'notSent') && (
+                <div className="flex justify-end -mt-0.5 mb-1.5">
+                  <span className={`text-[11px] ${status.kind === 'failed' ? 'text-danger' : 'text-warning'}`}>
+                    {status.label}{status.kind === 'failed' && msg.status_error ? `: ${statusErrorText(msg.status_error)}` : ''}
+                  </span>
+                </div>
+              )}
+              {status && status.kind !== 'failed' && status.kind !== 'notSent' && msg.id === lastOutboundId && (
+                <div className="flex justify-end -mt-0.5 mb-1.5">
+                  <span className={`text-[11px] ${status.kind === 'read' ? 'text-success font-medium' : 'text-text-tertiary'}`}>
+                    {status.label}{(status.kind === 'read' || status.kind === 'delivered') && msg.status_at ? ` · ${formatTime(msg.status_at)}` : ''}
+                  </span>
+                </div>
+              )}
             </div>
           )
         })}

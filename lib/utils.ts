@@ -5,13 +5,22 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+// Dates from SQLite: CURRENT_TIMESTAMP writes 'YYYY-MM-DD HH:MM:SS' in UTC without a zone,
+// which browsers would read as local time (an hour off in the Netherlands).
+const SQLITE_UTC = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/
+
+/** WooCommerce's 'YYYY-MM-DDTHH:MM:SS' (shop time, no zone) is deliberately left alone. */
+export function parseDbDate(value: string): Date {
+  return new Date(SQLITE_UTC.test(value) ? `${value.replace(' ', 'T')}Z` : value)
+}
+
 export function formatTime(dateStr: string): string {
-  const date = new Date(dateStr)
+  const date = parseDbDate(dateStr)
   return date.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })
 }
 
 export function formatDate(dateStr: string): string {
-  const date = new Date(dateStr)
+  const date = parseDbDate(dateStr)
   const now = new Date()
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate())

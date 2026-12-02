@@ -3,12 +3,7 @@ import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
 import { validateTwilioSignature } from '@/lib/security'
 import { twilioSignedUrls } from '@/lib/twilio-webhook'
-
-// Twilio status values in order of progression
-const STATUS_RANK: Record<string, number> = {
-  accepted: 1, queued: 2, sending: 3, sent: 4,
-  delivered: 5, read: 6, failed: 0, undelivered: 0,
-}
+import { nextStatus } from '@/lib/message-status'
 
 export async function POST(req: NextRequest) {
   const body = await req.text()
@@ -32,18 +27,19 @@ export async function POST(req: NextRequest) {
 
   const db = getDb()
 
-  // Only advance status, never go backwards
+  // Only advance status, never go backwards; a failure after "sent" is kept
   const current = db.prepare('SELECT status FROM messages WHERE twilio_sid = ?').get(messageSid) as
     { status: string } | undefined
 
   if (current) {
-    const currentRank = STATUS_RANK[current.status] ?? 0
-    const newRank = STATUS_RANK[status] ?? 0
-    if (newRank >= currentRank) {
-      db.prepare('UPDATE messages SET status = ? WHERE twilio_sid = ?').run(status, messageSid)
-      log('info', 'twilio', `Berichtstatus bijgewerkt: ${status}`, { sid: messageSid, prev: current.status })
+    const next = nextStatus(current.status, status)
+    if (next) {
+      const errorCode = params.ErrorCode || null
+      db.prepare('UPDATE messages SET status = ?, status_at = CURRENT_TIMESTAMP, status_error = ? WHERE twilio_sid = ?')
+        .run(next, errorCode, messageSid)
+      log(errorCode ? 'error' : 'info', 'twilio', `Berichtstatus bijgewerkt: ${next}`, { sid: messageSid, prev: current.status, errorCode: errorCode || undefined })
     }
   }
 
-  return new NextResponse('', { status: 204 })
+  return new NextResponse(null, { status: 204 })
 }

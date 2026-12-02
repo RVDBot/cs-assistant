@@ -5,13 +5,14 @@ import { Check, Loader2, Printer, Pencil } from 'lucide-react'
 import Sheet from './Sheet'
 import AddressFields from './AddressFields'
 import { announceTodosChanged } from './TodoSheet'
-import { addressProblem, LABEL_TYPES, type ShipAddress } from '@/lib/shipping'
+import { addressProblem, LABEL_TEXT_MAX, LABEL_TYPES, type ShipAddress } from '@/lib/shipping'
 import { parseDbTime } from '@/lib/conversation-context'
 
 interface LabelTodo {
   id: number
   title: string
   customer_name: string | null
+  product: string
   address: ShipAddress | null
   source: 'todo' | 'order' | null
   order_number: string | null
@@ -45,6 +46,7 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
   const [checked, setChecked] = useState<Set<number>>(new Set())
   const [addresses, setAddresses] = useState<Record<number, ShipAddress>>({})
   const [types, setTypes] = useState<Record<number, string>>({})
+  const [products, setProducts] = useState<Record<number, string>>({})
   const [editing, setEditing] = useState<Set<number>>(new Set())
   const [start, setStart] = useState(1)
   const [printing, setPrinting] = useState(false)
@@ -68,6 +70,7 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
         setTodos(list)
         setAddresses(addr)
         setTypes(Object.fromEntries(list.map(t => [t.id, type])))
+        setProducts(Object.fromEntries(list.map(t => [t.id, t.product || ''])))
         // Already printed ones stay unticked: a new label is a new (paid) shipment; "Opnieuw openen" shows the old one
         const pick = list.filter(t => !t.label_printed_at && (!only || t.id === only))
         setChecked(new Set(pick.map(t => t.id)))
@@ -107,7 +110,7 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: ready.map(t => ({ id: t.id, address: addresses[t.id], package_type: types[t.id] })),
+          items: ready.map(t => ({ id: t.id, address: addresses[t.id], package_type: types[t.id], product: products[t.id] })),
           start,
         }),
       })
@@ -201,6 +204,14 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
                           </div>
                         )}
                         {problem && <p className="text-danger text-xs">{problem}</p>}
+                        <input
+                          value={products[t.id] ?? ''}
+                          onChange={e => setProducts(s => ({ ...s, [t.id]: e.target.value }))}
+                          maxLength={LABEL_TEXT_MAX}
+                          aria-label="Product op het label"
+                          placeholder="Product op het label"
+                          className="w-full h-9 bg-surface-2 text-text-primary text-base md:text-sm px-2 rounded-lg border border-border outline-none focus:border-accent"
+                        />
                         <select
                           value={types[t.id]}
                           onChange={e => setType(t.id, e.target.value)}

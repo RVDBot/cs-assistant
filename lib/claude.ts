@@ -3,7 +3,7 @@ import { getDb } from './db'
 import { getKnowledgeContext } from './knowledge'
 import { getClient, resolveModel, requestParams, webTools, getWebsiteDomain, type Effort } from './models'
 import { formatNow, formatTimestamp, dayPart, shouldGreet, type DayPart } from './conversation-context'
-import { cleanShipAddress, type ShipAddress } from './shipping'
+import { cleanShipAddress, labelText, productFromTitle, type ShipAddress } from './shipping'
 
 export function logTokens(conversationId: number | null | undefined, callType: string, usage: { input_tokens: number; output_tokens: number }) {
   try {
@@ -354,6 +354,10 @@ const TODO_TOOL: Anthropic.Tool = {
         type: 'boolean',
         description: 'true when the action is sending something to the customer by post (a product, replacement, missing item)',
       },
+      product: {
+        type: 'string',
+        description: 'What goes in the package, printed on the shipping label so the team knows what to pack: product with variant/size/quantity, in Dutch, max 45 characters, e.g. "Uncoated kabel 3 m" or "2x vervangend handvat zwart". Empty when ship is false.',
+      },
       address: {
         type: 'object',
         description: 'The delivery address the customer gave in the conversation for this shipment. All fields empty when the conversation contains no address; never invent or guess one.',
@@ -368,7 +372,7 @@ const TODO_TOOL: Anthropic.Tool = {
         additionalProperties: false,
       },
     },
-    required: ['found', 'title', 'details', 'ship', 'address'],
+    required: ['found', 'title', 'details', 'ship', 'product', 'address'],
     additionalProperties: false,
   },
 }
@@ -383,7 +387,7 @@ export async function suggestTodo(params: {
   contact: string
   existingTodos: string[]
   conversationId?: number
-}): Promise<{ found: boolean; title: string; details: string; ship: boolean; address: ShipAddress | null }> {
+}): Promise<{ found: boolean; title: string; details: string; ship: boolean; product: string; address: ShipAddress | null }> {
   const model = await resolveModel()
   const text = `Below is a customer service conversation of a web shop (Speed Rope Shop). Work out the concrete follow-up action the team still has to take for this customer, based on the WHOLE conversation: something the team promised, agreed to, or that the customer is clearly waiting for. Typical examples: sending a (replacement) product, sending a missing item, processing a return or refund, checking stock and getting back to them.
 
@@ -425,7 +429,7 @@ Call propose_todo with your answer.`
     }
   }
   if (!toolUse) throw new Error('Claude gaf geen to-do terug')
-  const input = toolUse.input as { found?: boolean; title?: string; details?: string; ship?: boolean; address?: unknown }
+  const input = toolUse.input as { found?: boolean; title?: string; details?: string; ship?: boolean; product?: string; address?: unknown }
   const title = (input.title || '').trim()
   const address = cleanShipAddress(input.address)
   return {
@@ -433,6 +437,7 @@ Call propose_todo with your answer.`
     title,
     details: (input.details || '').trim(),
     ship: !!input.ship,
+    product: labelText(input.product || '') || (input.ship ? productFromTitle(title) : ''),
     address: address?.address_1 ? address : null,
   }
 }

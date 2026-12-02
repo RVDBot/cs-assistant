@@ -154,3 +154,24 @@ test('an empty or non-object address from a request is no address', () => {
   assert.equal(cleanShipAddress('Kerkstraat 1'), null)
   assert.equal(cleanShipAddress(null), null)
 })
+
+test('the product for the label is read from a shipping title', async () => {
+  const { productFromTitle } = await import('../lib/shipping.ts')
+  assert.equal(productFromTitle('Verstuur uncoated kabel naar Daphne Stinis'), 'Uncoated kabel')
+  assert.equal(productFromTitle('Vervangend handvat opsturen naar Lisa de Vries'), 'Vervangend handvat')
+  assert.equal(productFromTitle('Stuur nieuwe rope naar Jan'), 'Nieuwe rope')
+  assert.equal(productFromTitle('Nasturen ontbrekend handvat'), 'Ontbrekend handvat')
+  assert.equal(productFromTitle('Pakket verzenden'), 'Pakket')
+})
+
+test('a title with no product left gives no product', async () => {
+  const { productFromTitle } = await import('../lib/shipping.ts')
+  assert.equal(productFromTitle('Verstuur naar Jan'), '')
+})
+
+test('label text is cut to what fits on the label', async () => {
+  const { labelText, LABEL_TEXT_MAX } = await import('../lib/shipping.ts')
+  assert.equal(LABEL_TEXT_MAX, 45)
+  assert.equal(labelText('  Uncoated kabel  '), 'Uncoated kabel')
+  assert.equal(labelText('x'.repeat(80)).length, 45)
+})

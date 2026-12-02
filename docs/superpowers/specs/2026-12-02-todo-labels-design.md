@@ -28,7 +28,7 @@ Veel to-do's zijn "stuur X naar klant Y". Nu moet het team daarvoor het gesprek 
 - **Startvak:** keuze "Begin op vak 1–4", zodat een half gebruikt A4-vel nog af kan. MyParcel past dit alleen op de eerste pagina toe. (Keuze van Claude.)
 - **Adresvelden naar MyParcel:** NL en BE: straat, huisnummer en toevoeging gesplitst. Andere landen: de hele regel in `street`. Checken voor verzenden: naam, adres, postcode, plaats en land verplicht, en een huisnummer voor NL/BE.
 - **Pakkettype:** de vier typen uit het bestellingenvenster. Het laatst gekozen type wordt per apparaat onthouden. (Keuze van Claude.)
-- **Labeltekst:** de to-do-titel (afgekapt), zodat je bij het inpakken ziet wat erin moet. (Keuze van Claude.)
+- **Labeltekst:** het product dat in het pakket moet (bijv. "Uncoated kabel 3 m"), max 45 tekens, niet de to-do-titel (besluit eigenaar). De AI vult het bij het voorstel; oude to-do's krijgen het uit de titel ("Verstuur uncoated kabel naar Daphne" → "Uncoated kabel"). Aanpasbaar in het to-do-venster en het labelvenster; opgeslagen als `todos.ship_product`.
 - **Bestaande knop in Bestellingen:** gebruikt dezelfde code, zodat de bug met de zendingsnummers (objecten gelezen als getallen) daar ook weg is en de PDF via dezelfde route komt.
 - **Pop-upblokker:** het venster opent leeg op de klik zelf en krijgt het PDF-adres als dat klaar is. Lukt dat niet, dan staat er een link "Labels openen".
 

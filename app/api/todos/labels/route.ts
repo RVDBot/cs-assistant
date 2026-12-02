@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
 import { createShipments, labelPdfPath } from '@/lib/myparcel'
-import { addressProblem, cleanShipAddress, isShipTodo, parseShipAddress, PACKAGE_TYPES, type ShipAddress } from '@/lib/shipping'
+import { addressProblem, cleanShipAddress, isShipTodo, labelText, parseShipAddress, productFromTitle, PACKAGE_TYPES, type ShipAddress } from '@/lib/shipping'
 import { orderAddressForConversation } from '@/lib/todo-shipping'
 
 interface Row {
@@ -13,6 +13,7 @@ interface Row {
   ship_address: string | null
   label_printed_at: string | null
   label_shipment_id: number | null
+  ship_product: string | null
   customer_name: string | null
 }
 
@@ -20,7 +21,7 @@ interface Row {
 // stored on the to-do (from the conversation or edited), else the newest order's.
 export async function GET() {
   const rows = getDb().prepare(`
-    SELECT t.id, t.title, t.conversation_id, t.ship, t.ship_address, t.label_printed_at, t.label_shipment_id, c.customer_name
+    SELECT t.id, t.title, t.conversation_id, t.ship, t.ship_address, t.label_printed_at, t.label_shipment_id, t.ship_product, c.customer_name
     FROM todos t LEFT JOIN conversations c ON c.id = t.conversation_id
     WHERE t.done = 0 ORDER BY t.created_at ASC, t.id ASC
   `).all() as Row[]
@@ -33,6 +34,7 @@ export async function GET() {
       title: r.title,
       conversation_id: r.conversation_id,
       customer_name: r.customer_name,
+      product: r.ship_product || productFromTitle(r.title),
       address: stored ?? order?.address ?? null,
       source: stored ? 'todo' : order ? 'order' : null,
       order_number: order?.orderNumber ?? null,
@@ -54,20 +56,21 @@ export async function POST(req: NextRequest) {
 
   const db = getDb()
   const getTodo = db.prepare('SELECT id, title FROM todos WHERE id = ? AND done = 0')
-  const items: { id: number; title: string; address: ShipAddress; packageType: string }[] = []
-  for (const raw of rawItems as { id?: unknown; address?: unknown; package_type?: unknown }[]) {
+  const items: { id: number; product: string; address: ShipAddress; packageType: string }[] = []
+  for (const raw of rawItems as { id?: unknown; address?: unknown; package_type?: unknown; product?: unknown }[]) {
     const todo = Number.isInteger(raw?.id) ? getTodo.get(raw.id) as { id: number; title: string } | undefined : undefined
     if (!todo) return NextResponse.json({ error: 'Een gekozen to-do bestaat niet meer of is al afgevinkt' }, { status: 400 })
     const address = cleanShipAddress(raw.address)
     const problem = addressProblem(address)
     if (problem) return NextResponse.json({ error: `${todo.title}: ${problem}` }, { status: 400 })
     const packageType = typeof raw.package_type === 'string' && raw.package_type in PACKAGE_TYPES ? raw.package_type : 'ongefrankeerd'
-    items.push({ id: todo.id, title: todo.title, address: address!, packageType })
+    const product = (typeof raw.product === 'string' ? labelText(raw.product) : '') || productFromTitle(todo.title)
+    items.push({ id: todo.id, product, address: address!, packageType })
   }
 
   let ids: number[]
   try {
-    ids = await createShipments(items.map(i => ({ address: i.address, packageType: i.packageType, description: i.title })))
+    ids = await createShipments(items.map(i => ({ address: i.address, packageType: i.packageType, description: i.product })))
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Labels aanmaken mislukt'
     log('error', 'systeem', 'MyParcel-labels aanmaken mislukt', { error: message, count: items.length })
@@ -75,9 +78,9 @@ export async function POST(req: NextRequest) {
   }
 
   const save = db.prepare(`
-    UPDATE todos SET ship = 1, ship_address = ?, label_shipment_id = ?, label_printed_at = CURRENT_TIMESTAMP WHERE id = ?
+    UPDATE todos SET ship = 1, ship_address = ?, ship_product = ?, label_shipment_id = ?, label_printed_at = CURRENT_TIMESTAMP WHERE id = ?
   `)
-  db.transaction(() => items.forEach((item, i) => save.run(JSON.stringify(item.address), ids[i], item.id)))()
+  db.transaction(() => items.forEach((item, i) => save.run(JSON.stringify(item.address), item.product || null, ids[i], item.id)))()
 
   return NextResponse.json({ pdf_url: labelPdfPath(ids, start), shipment_ids: ids })
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Loader2, Sparkles, Truck } from 'lucide-react'
 import Sheet from './Sheet'
 import AddressFields from './AddressFields'
-import { addressProblem, type ShipAddress } from '@/lib/shipping'
+import { addressProblem, LABEL_TEXT_MAX, type ShipAddress } from '@/lib/shipping'
 
 const EMPTY_ADDRESS: ShipAddress = { name: '', address_1: '', postcode: '', city: '', country: 'NL' }
 
@@ -23,6 +23,7 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [ship, setShip] = useState(false)
+  const [product, setProduct] = useState('')
   const [address, setAddress] = useState<ShipAddress>(EMPTY_ADDRESS)
   // Where the address came from, shown above the fields: 'gesprek', 'bestelling #1234' or none
   const [addressSource, setAddressSource] = useState<string | null>(null)
@@ -43,6 +44,7 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
         setTitle(data.title || '')
         setDetails(data.details || '')
         setShip(!!data.ship)
+        setProduct(data.product || '')
         // The customer's own (new) address from the conversation wins over the order's
         if (data.address) {
           setAddress(data.address)
@@ -67,7 +69,7 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
       const res = await fetch('/api/todos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversation_id: conversationId, title, details, ship, ship_address: ship ? address : null }),
+        body: JSON.stringify({ conversation_id: conversationId, title, details, ship, ship_product: ship ? product : '', ship_address: ship ? address : null }),
       })
       if (!res.ok) throw new Error((await res.json()).error || 'Opslaan mislukt')
       announceTodosChanged()
@@ -122,6 +124,16 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
             </label>
             {ship && (
               <div className="space-y-2">
+                <label className="block space-y-1.5">
+                  <span className="text-text-tertiary text-xs">Product op het label</span>
+                  <input
+                    value={product}
+                    onChange={e => setProduct(e.target.value)}
+                    maxLength={LABEL_TEXT_MAX}
+                    placeholder="Bijv. Uncoated kabel 3 m"
+                    className="w-full h-11 bg-surface-2 text-text-primary text-base md:text-sm px-3 rounded-lg outline-none border border-border focus:border-accent"
+                  />
+                </label>
                 <p className="text-text-tertiary text-xs">{addressSource || 'Geen adres gevonden. Vul het in, of later bij het printen.'}</p>
                 <AddressFields value={address} onChange={setAddress} />
                 {addressProblem(address) && <p className="text-warning text-xs">{addressProblem(address)}</p>}

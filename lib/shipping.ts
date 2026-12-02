@@ -171,3 +171,21 @@ export function shipmentIds(json: unknown): number[] {
     .map(v => (typeof v === 'number' ? v : (v as { id?: unknown } | null)?.id))
     .filter((v): v is number => typeof v === 'number' && Number.isInteger(v))
 }
+
+/** MyParcel prints the label description in a small box: keep it short. */
+export const LABEL_TEXT_MAX = 45
+
+export function labelText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').slice(0, LABEL_TEXT_MAX).trim()
+}
+
+/** What goes in the package, from a title like "Verstuur uncoated kabel naar Daphne Stinis" → "Uncoated kabel". */
+export function productFromTitle(title: string): string {
+  const product = title
+    .trim()
+    .replace(/(^|\s+)naar\s.*$/i, '')
+    .replace(/^(?:(?:ver|op|na|toe)?stu(?:ur|urt|ren)|verzend(?:en)?)(?:\s+|$)/i, '')
+    .replace(/\s+(?:ver|op|na|toe)?stu(?:ur|urt|ren)$|\s+verzend(?:en)?$/i, '')
+    .trim()
+  return labelText(product.charAt(0).toUpperCase() + product.slice(1))
+}

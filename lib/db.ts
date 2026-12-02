@@ -398,6 +398,8 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE todos ADD COLUMN ship_address TEXT`) } catch {}
   try { db.exec(`ALTER TABLE todos ADD COLUMN label_shipment_id INTEGER`) } catch {}
   try { db.exec(`ALTER TABLE todos ADD COLUMN label_printed_at DATETIME`) } catch {}
+  // What goes in the package; printed on the label
+  try { db.exec(`ALTER TABLE todos ADD COLUMN ship_product TEXT`) } catch {}
 
   // Migrate old single-account settings to email_accounts table
   try {

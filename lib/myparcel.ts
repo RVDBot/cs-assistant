@@ -1,5 +1,5 @@
 import { getDb } from '@/lib/db'
-import { toRecipient, PACKAGE_TYPES, shipmentIds, labelPositions, type ShipAddress } from '@/lib/shipping'
+import { toRecipient, PACKAGE_TYPES, shipmentIds, labelPositions, labelText, type ShipAddress } from '@/lib/shipping'
 
 const MYPARCEL_API = 'https://api.myparcel.nl'
 
@@ -24,7 +24,7 @@ export async function createShipments(
 ): Promise<number[]> {
   const apiKey = requireApiKey()
   const shipments = items.map(item => {
-    const description = item.description?.trim().slice(0, 100)
+    const description = labelText(item.description || '')
     return {
       recipient: toRecipient(item.address),
       options: {

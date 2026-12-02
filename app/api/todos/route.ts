@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { cleanShipAddress, isShipTodo } from '@/lib/shipping'
+import { cleanShipAddress, isShipTodo, labelText } from '@/lib/shipping'
 
 type TodoRow = { ship: number | null; title: string; [key: string]: unknown }
 
@@ -23,15 +23,16 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { conversation_id, title, details, ship, ship_address } = await req.json()
+  const { conversation_id, title, details, ship, ship_address, ship_product } = await req.json()
   const t = typeof title === 'string' ? title.trim() : ''
   if (!t) return NextResponse.json({ error: 'Titel ontbreekt' }, { status: 400 })
   const convId = Number.isInteger(conversation_id) ? conversation_id : null
   const d = typeof details === 'string' && details.trim() ? details.trim() : null
   const shipFlag = typeof ship === 'boolean' ? (ship ? 1 : 0) : null
   const address = shipFlag === 1 ? cleanShipAddress(ship_address) : null
+  const product = shipFlag === 1 && typeof ship_product === 'string' ? labelText(ship_product) || null : null
   const res = getDb()
-    .prepare('INSERT INTO todos (conversation_id, title, details, ship, ship_address) VALUES (?, ?, ?, ?, ?)')
-    .run(convId, t.slice(0, 300), d?.slice(0, 4000) ?? null, shipFlag, address ? JSON.stringify(address) : null)
+    .prepare('INSERT INTO todos (conversation_id, title, details, ship, ship_address, ship_product) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(convId, t.slice(0, 300), d?.slice(0, 4000) ?? null, shipFlag, address ? JSON.stringify(address) : null, product)
   return NextResponse.json({ id: Number(res.lastInsertRowid) })
 }

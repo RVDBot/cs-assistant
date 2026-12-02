@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { cleanShipAddress } from '@/lib/shipping'
+import { cleanShipAddress, labelText } from '@/lib/shipping'
 
 async function todoId(params: Promise<{ id: string }>): Promise<number | null> {
   const n = Number((await params).id)
@@ -24,6 +24,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   if (typeof body.ship === 'boolean') {
     db.prepare('UPDATE todos SET ship = ? WHERE id = ?').run(body.ship ? 1 : 0, id)
+  }
+  if (typeof body.ship_product === 'string') {
+    db.prepare('UPDATE todos SET ship_product = ? WHERE id = ?').run(labelText(body.ship_product) || null, id)
   }
   if ('ship_address' in body) {
     const address = cleanShipAddress(body.ship_address)

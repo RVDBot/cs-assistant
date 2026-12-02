@@ -4,6 +4,7 @@ import { detectLanguage, translateToDutch } from './claude'
 import { log } from './logger'
 import { downloadAndStoreMedia } from './media'
 import { sendPushToAllDevices } from './push'
+import { unusualInbound, paramsSnapshot } from './twilio-guard'
 
 export type InboundResult = 'stored' | 'duplicate' | 'reaction' | 'empty' | 'invalid'
 
@@ -27,6 +28,11 @@ export async function processInboundMessage(
   }
 
   const db = getDb()
+
+  // Requests the app can't place yet (reactions, unknown types): keep their full shape in the log
+  if (unusualInbound(params)) {
+    log('info', 'twilio', `Ongewoon WhatsApp-verzoek${params.MessageType ? ` (${params.MessageType})` : ''}`, paramsSnapshot(params))
+  }
 
   // Handle incoming reaction
   if (reactionEmoji && reactionMessageSid) {

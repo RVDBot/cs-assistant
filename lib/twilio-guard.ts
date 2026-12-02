@@ -47,3 +47,19 @@ export function receivedUrls(received: { proto: string; host: string; search: st
 export function alertDue(lastAlertAt: number | null, now: number): boolean {
   return lastAlertAt === null || now - lastAlertAt >= 60 * 60 * 1000
 }
+
+const USUAL_TYPES = new Set(['text', 'image', 'video', 'audio', 'document'])
+
+/**
+ * A WhatsApp request the app would otherwise drop or not recognise (no text and no media,
+ * or a type like a reaction): worth logging in full, to see what Twilio sends.
+ */
+export function unusualInbound(params: Record<string, string>): boolean {
+  const empty = !params.Body && !(parseInt(params.NumMedia || '0', 10) > 0)
+  return empty || (!!params.MessageType && !USUAL_TYPES.has(params.MessageType))
+}
+
+/** A copy of the request for the log, with long values cut short. */
+export function paramsSnapshot(params: Record<string, string>, max = 300): Record<string, string> {
+  return Object.fromEntries(Object.entries(params).map(([k, v]) => [k, v.length > max ? `${v.slice(0, max)}…` : v]))
+}

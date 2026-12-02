@@ -59,3 +59,19 @@ test('a refused-webhook alert goes out at most once an hour', () => {
   assert.equal(alertDue(now - 59 * 60 * 1000, now), false)
   assert.equal(alertDue(now - 60 * 60 * 1000, now), true)
 })
+
+test('a WhatsApp request without text or media, or with an unusual type, is worth logging in full', async () => {
+  const { unusualInbound } = await import('../lib/twilio-guard.ts')
+  assert.equal(unusualInbound({ Body: '', NumMedia: '0' }), true)
+  assert.equal(unusualInbound({ Body: '👍', MessageType: 'reaction' }), true)
+  assert.equal(unusualInbound({ Body: 'Hoi', MessageType: 'text' }), false)
+  assert.equal(unusualInbound({ Body: '', NumMedia: '1', MessageType: 'image' }), false)
+  assert.equal(unusualInbound({ Body: 'Hoi' }), false)
+})
+
+test('the logged copy of a request cuts long values short', async () => {
+  const { paramsSnapshot } = await import('../lib/twilio-guard.ts')
+  const snap = paramsSnapshot({ MessageType: 'reaction', ChannelMetadata: 'x'.repeat(1000) })
+  assert.equal(snap.MessageType, 'reaction')
+  assert.equal(snap.ChannelMetadata.length, 301)
+})

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickInvoice, pdfFromResponse, invoiceLine, invoiceFilename, invoiceFetchError } from '../lib/invoice-format.ts'
+import { pickInvoice, pdfFromResponse, invoiceLine, invoiceFilename, invoiceFetchError, describeAnswer } from '../lib/invoice-format.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const PDF = '%PDF-1.7\n%âãÏÓ\n1 0 obj'
@@ -63,4 +63,14 @@ test('a refused key says Germanized refuses it; other errors show the status', (
   assert.match(invoiceFetchError(401), /Germanized/)
   assert.match(invoiceFetchError(403), /Germanized/)
   assert.match(invoiceFetchError(500), /500/)
+})
+
+test('a pdf sent as a data URI is decoded too', () => {
+  const out = pdfFromResponse('application/json', enc(JSON.stringify({ pdf: `data:application/pdf;base64,${b64}` })))
+  assert.ok(out && Buffer.from(out).toString('latin1').startsWith('%PDF'))
+})
+
+test('an answer without a pdf is described by its type and fields, to see what came back', () => {
+  assert.equal(describeAnswer('application/json; charset=UTF-8', enc(JSON.stringify({ id: 7, download_url: 'x' }))), 'application/json met velden id, download_url')
+  assert.equal(describeAnswer('text/html', enc('<html>')), 'text/html')
 })

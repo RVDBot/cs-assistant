@@ -12,6 +12,7 @@ interface Row {
   ship: number | null
   ship_address: string | null
   label_printed_at: string | null
+  label_shipment_id: number | null
   customer_name: string | null
 }
 
@@ -19,7 +20,7 @@ interface Row {
 // stored on the to-do (from the conversation or edited), else the newest order's.
 export async function GET() {
   const rows = getDb().prepare(`
-    SELECT t.id, t.title, t.conversation_id, t.ship, t.ship_address, t.label_printed_at, c.customer_name
+    SELECT t.id, t.title, t.conversation_id, t.ship, t.ship_address, t.label_printed_at, t.label_shipment_id, c.customer_name
     FROM todos t LEFT JOIN conversations c ON c.id = t.conversation_id
     WHERE t.done = 0 ORDER BY t.created_at ASC, t.id ASC
   `).all() as Row[]
@@ -36,6 +37,7 @@ export async function GET() {
       source: stored ? 'todo' : order ? 'order' : null,
       order_number: order?.orderNumber ?? null,
       label_printed_at: r.label_printed_at,
+      label_url: r.label_shipment_id ? labelPdfPath([r.label_shipment_id]) : null,
     }
   })
   return NextResponse.json({ todos })

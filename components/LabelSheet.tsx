@@ -16,6 +16,7 @@ interface LabelTodo {
   source: 'todo' | 'order' | null
   order_number: string | null
   label_printed_at: string | null
+  label_url: string | null
 }
 
 const TYPE_KEY = 'label-package-type'
@@ -67,7 +68,8 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
         setTodos(list)
         setAddresses(addr)
         setTypes(Object.fromEntries(list.map(t => [t.id, type])))
-        const pick = only ? list.filter(t => t.id === only) : list.filter(t => !t.label_printed_at)
+        // Already printed ones stay unticked: a new label is a new (paid) shipment; "Opnieuw openen" shows the old one
+        const pick = list.filter(t => !t.label_printed_at && (!only || t.id === only))
         setChecked(new Set(pick.map(t => t.id)))
         // An address that cannot get a label yet opens for editing straight away
         setEditing(new Set(pick.filter(t => addressProblem(addr[t.id])).map(t => t.id)))
@@ -174,6 +176,9 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
                         {t.label_printed_at && (
                           <div className="text-[11px] text-success flex items-center gap-1">
                             <Check className="w-3 h-3" /> Label geprint op {printedOn(t.label_printed_at)}
+                            {t.label_url && (
+                              <> · <a href={t.label_url} target="_blank" rel="noopener noreferrer" className="text-accent underline">Opnieuw openen</a></>
+                            )}
                           </div>
                         )}
                         {open ? (

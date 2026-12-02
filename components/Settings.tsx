@@ -4,6 +4,7 @@ import Sheet from './Sheet'
 import { useState, useEffect } from 'react'
 import SignatureEditor from './SignatureEditor'
 import SecuritySettings from '@/components/SecuritySettings'
+import RecoverMissed from '@/components/RecoverMissed'
 import { withStepUp } from '@/components/stepUp'
 import { useRouter } from 'next/navigation'
 import { X, Save, Loader2, Eye, EyeOff, ExternalLink, LogOut, ScrollText, MessageSquare, Mail, Bot, ShoppingCart, BarChart3, Shield, ArrowLeft, ChevronRight, Plus, Pencil, Trash2, FileStack, Truck } from 'lucide-react'
@@ -349,6 +350,7 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                       <p className="text-text-tertiary text-[11px]">Wordt automatisch meegestuurd bij elk uitgaand bericht voor bezorgd/gelezen status.</p>
                     </div>
                   )}
+                  <RecoverMissed />
                 </>
               )}
 

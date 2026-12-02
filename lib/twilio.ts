@@ -13,6 +13,19 @@ function getCredentials() {
   }
 }
 
+/** A Twilio client and our own WhatsApp number ('whatsapp:+…'), for reading messages. */
+export async function getTwilioClient() {
+  const { accountSid, authToken, phoneNumber } = getCredentials()
+  if (!accountSid || !authToken || !phoneNumber) {
+    throw new Error('Twilio credentials not configured')
+  }
+  const twilio = (await import('twilio')).default
+  return {
+    client: twilio(accountSid, authToken),
+    whatsappNumber: phoneNumber.startsWith('whatsapp:') ? phoneNumber : `whatsapp:${phoneNumber}`,
+  }
+}
+
 export async function sendWhatsAppMessage(to: string, body: string, mediaUrls?: string[]): Promise<string> {
   const { accountSid, authToken, phoneNumber, baseUrl } = getCredentials()
   if (!accountSid || !authToken || !phoneNumber) {

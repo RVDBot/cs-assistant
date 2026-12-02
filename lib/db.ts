@@ -325,6 +325,29 @@ function initSchema(db: Database.Database) {
       FOREIGN KEY (template_id) REFERENCES wa_templates(id) ON DELETE CASCADE,
       UNIQUE(template_id, language)
     );
+
+    -- WhatsApp templates at Meta: written in one language, translated, approved per language
+    CREATE TABLE IF NOT EXISTS meta_templates (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      name            TEXT NOT NULL,
+      meta_name       TEXT NOT NULL UNIQUE,
+      category        TEXT NOT NULL DEFAULT 'UTILITY',
+      source_language TEXT NOT NULL DEFAULT 'nl',
+      variables       TEXT NOT NULL DEFAULT '[]',
+      created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS meta_template_languages (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      template_id INTEGER NOT NULL,
+      language    TEXT NOT NULL,
+      body        TEXT NOT NULL,
+      meta_id     TEXT,
+      status      TEXT NOT NULL DEFAULT 'DRAFT',
+      reason      TEXT,
+      FOREIGN KEY (template_id) REFERENCES meta_templates(id) ON DELETE CASCADE,
+      UNIQUE(template_id, language)
+    );
   `)
 
   // Email accounts table

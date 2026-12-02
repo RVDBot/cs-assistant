@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { randomBytes } from 'crypto'
 import { getDb } from '@/lib/db'
 import { needsStepUp, isValidBaseUrl, STEPUP_SETTINGS } from '@/lib/settings-guard'
 import { hasStepUp, stepUpRequired } from '@/lib/session'
@@ -17,12 +18,22 @@ const SETTING_KEYS = [
   'wc_consumer_key',
   'wc_consumer_secret',
   'myparcel_api_key',
+  'whatsapp_provider',
+  'meta_access_token',
+  'meta_app_secret',
+  'meta_phone_number_id',
+  'meta_waba_id',
 ]
 
-const SENSITIVE_KEYS = ['twilio_auth_token', 'anthropic_api_key', 'app_password', 'wc_consumer_secret', 'myparcel_api_key']
+const SENSITIVE_KEYS = ['twilio_auth_token', 'anthropic_api_key', 'app_password', 'wc_consumer_secret', 'myparcel_api_key', 'meta_access_token', 'meta_app_secret']
 
 export async function GET() {
   const db = getDb()
+  // Meta's webhook handshake needs a verify token: the app makes one, the owner copies it to Meta
+  if (!(db.prepare("SELECT value FROM settings WHERE key = 'meta_verify_token'").get() as { value: string } | undefined)?.value) {
+    db.prepare("INSERT INTO settings (key, value) VALUES ('meta_verify_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+      .run(randomBytes(18).toString('base64url'))
+  }
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[]
   const settings: Record<string, string> = {}
   for (const row of rows) {
@@ -48,6 +59,21 @@ export async function PUT(req: NextRequest) {
   for (const key of STEPUP_SETTINGS) {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
     current[key] = row?.value ?? ''
+  }
+  if (body.whatsapp_provider !== undefined && !['', 'twilio', 'meta'].includes(body.whatsapp_provider)) {
+    return NextResponse.json({ error: 'Kies Twilio of Meta' }, { status: 400 })
+  }
+  if (body.whatsapp_provider === 'meta') {
+    // Switching without complete Meta settings would stop all WhatsApp traffic
+    const value = (key: string) => {
+      const incoming = body[key]
+      if (typeof incoming === 'string' && incoming !== '••••••••') return incoming.trim()
+      return ((db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value || '').trim()
+    }
+    const missing = ['meta_access_token', 'meta_app_secret', 'meta_phone_number_id', 'meta_waba_id'].filter(k => !value(k))
+    if (missing.length) {
+      return NextResponse.json({ error: 'Vul eerst alle Meta-gegevens in (token, app secret, nummer-ID en WhatsApp-account-ID)' }, { status: 400 })
+    }
   }
   if (needsStepUp(current, body) && !(await hasStepUp(req))) return stepUpRequired()
 

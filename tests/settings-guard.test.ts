@@ -28,3 +28,10 @@ test('a base URL must be an absolute http(s) address; empty clears it', () => {
   assert.equal(isValidBaseUrl('ftp://cs.example.nl'), false)
   assert.equal(isValidBaseUrl('javascript:alert(1)'), false)
 })
+
+test('switching the WhatsApp provider or changing the Meta credentials needs a fresh confirmation', () => {
+  for (const key of ['whatsapp_provider', 'meta_access_token', 'meta_app_secret', 'meta_phone_number_id', 'meta_waba_id']) {
+    assert.equal(needsStepUp({ [key]: 'oud' }, { [key]: 'nieuw' }), true, key)
+    assert.equal(needsStepUp({ [key]: 'oud' }, { [key]: '••••••••' }), false, key)
+  }
+})

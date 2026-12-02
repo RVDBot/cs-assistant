@@ -8,7 +8,7 @@ import { verifyMediaSignature, mediaIdFromPath } from '@/lib/media-signature'
 export const runtime = 'nodejs'
 
 const PUBLIC_PATHS = ['/login', '/api/auth']
-const PUBLIC_EXACT = ['/api/twilio/webhook', '/api/twilio/status']
+const PUBLIC_EXACT = ['/api/twilio/webhook', '/api/twilio/status', '/api/whatsapp/webhook']
 
 export async function middleware(req: NextRequest) {
   const { pathname, searchParams } = req.nextUrl

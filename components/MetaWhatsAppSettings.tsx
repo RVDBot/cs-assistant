@@ -77,7 +77,8 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
       else setResult({
         ok: !data.problems?.length,
         text: `${data.number} · ${data.name} · kwaliteit ${data.quality || 'onbekend'}. Gekoppelde apps: ${data.subscribedApps.length ? data.subscribedApps.join(', ') : 'geen'}.`
-          + (data.app ? ` Token van app "${data.app}" met rechten: ${data.scopes.join(', ') || 'geen'}.` : ''),
+          + (data.app ? ` Token van app "${data.app}" met rechten: ${data.scopes.join(', ') || 'geen'}.` : '')
+          + (data.sendsFor ? ` Mag versturen namens Messaging account: ${data.sendsFor.join(', ') || 'geen'}.` : ''),
         problems: data.problems,
       })
     } catch {

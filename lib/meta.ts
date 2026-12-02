@@ -1,5 +1,5 @@
 import { getDb } from './db'
-import { mediaKindFor, mediaPayload, textPayload, templatePayload, reactionPayload, readPayload, typingPayload, tokenProblems, type TokenInfo } from './meta-format'
+import { mediaKindFor, mediaPayload, textPayload, templatePayload, reactionPayload, readPayload, typingPayload, tokenProblems, withMessagingAccount, messagingTargets, type TokenInfo } from './meta-format'
 
 // WhatsApp via Meta's own Cloud API (Graph API), with a system user token of the business.
 
@@ -59,8 +59,8 @@ async function graph<T = any>(path: string, init: { method?: string; json?: unkn
 
 /** Sends one message payload; returns Meta's message id (wamid). */
 export async function sendMeta(payload: Record<string, unknown>): Promise<string> {
-  const { phoneNumberId } = requireConfig('token', 'phoneNumberId')
-  const data = await graph<{ messages?: Array<{ id: string }> }>(`${phoneNumberId}/messages`, { json: payload })
+  const { phoneNumberId, wabaId } = requireConfig('token', 'phoneNumberId')
+  const data = await graph<{ messages?: Array<{ id: string }> }>(`${phoneNumberId}/messages`, { json: withMessagingAccount(payload, wabaId) })
   const id = data.messages?.[0]?.id
   if (!id) throw new Error('Meta gaf geen bericht-ID terug')
   return id
@@ -149,7 +149,7 @@ export async function sendMetaTyping(messageId: string): Promise<void> {
 
 /** Checks the settings against Meta: the number, its name and quality, and the subscribed apps. */
 export async function testMetaConnection(): Promise<{
-  number: string; name: string; quality: string; subscribedApps: string[]; app: string; scopes: string[]; problems: string[]
+  number: string; name: string; quality: string; subscribedApps: string[]; app: string; scopes: string[]; problems: string[]; sendsFor: string[] | null
 }> {
   const { token, phoneNumberId, wabaId } = requireConfig('token', 'phoneNumberId', 'wabaId')
   // What the token may do, per Meta: the usual cause of "no permission" (code 10)
@@ -165,6 +165,7 @@ export async function testMetaConnection(): Promise<{
     app: debug?.data?.application || '',
     scopes: debug?.data?.scopes || [],
     problems: debug?.data ? tokenProblems(debug.data, wabaId) : ['De rechten van het token konden niet worden opgevraagd'],
+    sendsFor: debug?.data ? messagingTargets(debug.data) : null,
   }
 }
 

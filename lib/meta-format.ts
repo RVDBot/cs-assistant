@@ -266,3 +266,16 @@ export function tokenProblems(info: TokenInfo, accountId: string): string[] {
   }
   return problems
 }
+
+/**
+ * The Messaging account a send is billed to. Meta wants it when the token reaches more than
+ * one Messaging account on the number (the business's own and the partner's).
+ */
+export function withMessagingAccount(payload: Record<string, unknown>, messagingAccountId: string): Record<string, unknown> {
+  return messagingAccountId ? { ...payload, messaging_account_id: messagingAccountId } : payload
+}
+
+/** The Messaging accounts a token may send for (null when Meta doesn't list them). */
+export function messagingTargets(info: TokenInfo): string[] | null {
+  return info.granular_scopes?.find(s => s.scope === 'whatsapp_business_messaging')?.target_ids ?? null
+}

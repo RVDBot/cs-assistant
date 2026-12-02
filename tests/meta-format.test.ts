@@ -172,3 +172,17 @@ test('the token check says what is missing for sending', async () => {
   assert.match(tokenProblems({ is_valid: false, scopes: full }, '136')[0], /ongeldig|verlopen/)
   assert.deepEqual(tokenProblems({ is_valid: true, scopes: full, granular_scopes: [{ scope: 'whatsapp_business_messaging' }] }, '136'), [])
 })
+
+test('a send names the Messaging account it bills, at the top level of the body', async () => {
+  const { withMessagingAccount, textPayload } = await import('../lib/meta-format.ts')
+  const body = withMessagingAccount(textPayload('whatsapp:+316', 'Hoi'), '1363') as any
+  assert.equal(body.messaging_account_id, '1363')
+  assert.equal(body.text.body, 'Hoi')
+  assert.equal((withMessagingAccount(textPayload('whatsapp:+316', 'Hoi'), '') as any).messaging_account_id, undefined)
+})
+
+test('the token check lists the accounts the token may send for', async () => {
+  const { messagingTargets } = await import('../lib/meta-format.ts')
+  assert.deepEqual(messagingTargets({ granular_scopes: [{ scope: 'whatsapp_business_messaging', target_ids: ['1', '2'] }] }), ['1', '2'])
+  assert.equal(messagingTargets({ granular_scopes: [] }), null)
+})

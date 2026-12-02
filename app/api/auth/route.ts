@@ -7,7 +7,12 @@ import { issueSession, revokeAllAndKeepThisDevice } from '@/lib/session'
 
 // GET /api/auth — what the login page should offer
 export async function GET() {
-  return NextResponse.json({ passwordRequired: !!getStoredPassword(), passkeysEnabled: countPasskeys() > 0 })
+  return NextResponse.json({
+    passwordRequired: !!getStoredPassword(),
+    passkeysEnabled: countPasskeys() > 0,
+    // Which commit runs, to confirm a deploy from outside (the repository is public anyway)
+    version: process.env.NEXT_PUBLIC_GIT_SHA || 'dev',
+  })
 }
 
 // POST /api/auth — log in with the password; once passkeys exist only together with a recovery code

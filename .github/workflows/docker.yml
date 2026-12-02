@@ -3,6 +3,8 @@ name: Build & Push Docker Image
 on:
   push:
     branches: [main]
+  # "Run workflow" in GitHub: build and deploy again by hand when a run failed
+  workflow_dispatch:
 
 jobs:
   build:
@@ -42,3 +44,17 @@ jobs:
             BUILDKIT_PROGRESS=plain
             GIT_SHA=${{ github.sha }}
             BUILD_PATCH=${{ steps.version.outputs.patch }}
+
+  # Deploy in the same run, right after the build: a separate workflow_run trigger
+  # started late or not at all
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} \
+            'cd /docker/cs-assistant && docker compose pull && docker compose up -d'

@@ -5,6 +5,7 @@ import { alertDue, unusualInbound, paramsSnapshot } from '@/lib/twilio-guard'
 import { twilioSignedUrls } from '@/lib/twilio-webhook'
 import { processInboundMessage, twilioToInbound, applyReaction } from '@/lib/inbound-whatsapp'
 import { sendPushToAllDevices } from '@/lib/push'
+import { getProvider } from '@/lib/whatsapp'
 
 let lastRefusedAlertAt: number | null = null
 
@@ -39,6 +40,13 @@ export async function POST(req: NextRequest) {
     // A webhook URL in Twilio that doesn't match looks exactly like this; customers would wait unnoticed
     alertRefused('Een WhatsApp-bericht kwam niet door de controle. Bekijk de Logs en de webhook-URL in Twilio.')
     return new NextResponse('Forbidden', { status: 403 })
+  }
+
+  // After the switch Meta delivers every message itself; Twilio may still forward them while it is
+  // a partner, and processing both would show each message twice
+  if (getProvider() === 'meta') {
+    log('info', 'twilio', 'Twilio-bericht genegeerd: WhatsApp loopt via Meta', { sid: params.MessageSid || null })
+    return new NextResponse(TWIML_EMPTY, { headers: { 'Content-Type': 'text/xml' } })
   }
 
   // Requests the app can't place yet (unknown types): keep their full shape in the log

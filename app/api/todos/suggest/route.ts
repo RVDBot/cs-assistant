@@ -3,6 +3,7 @@ import { getDb } from '@/lib/db'
 import { suggestTodo } from '@/lib/claude'
 import { parseDbTime } from '@/lib/conversation-context'
 import { log } from '@/lib/logger'
+import { orderAddressForConversation } from '@/lib/todo-shipping'
 
 // AI proposal for a to-do, based on the whole conversation. Nothing is saved here:
 // the team member checks and confirms it first.
@@ -40,7 +41,9 @@ export async function POST(req: NextRequest) {
       existingTodos: existing,
       conversationId: conv.id,
     })
-    return NextResponse.json(result)
+    // The order address is the fallback when the customer gave no address in the conversation
+    const order = orderAddressForConversation(conv.id)
+    return NextResponse.json({ ...result, order_address: order?.address ?? null, order_number: order?.orderNumber ?? null })
   } catch (e) {
     log('error', 'ai', 'To-do voorstellen mislukt', { error: e instanceof Error ? e.message : String(e) }, conv.id)
     return NextResponse.json({ error: 'Er ging iets mis bij het voorstellen van een to-do.' }, { status: 500 })

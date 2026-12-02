@@ -3,6 +3,7 @@ import { getDb } from './db'
 import { getKnowledgeContext } from './knowledge'
 import { getClient, resolveModel, requestParams, webTools, getWebsiteDomain, type Effort } from './models'
 import { formatNow, formatTimestamp, dayPart, shouldGreet, type DayPart } from './conversation-context'
+import { cleanShipAddress, type ShipAddress } from './shipping'
 
 export function logTokens(conversationId: number | null | undefined, callType: string, usage: { input_tokens: number; output_tokens: number }) {
   try {
@@ -343,14 +344,31 @@ const TODO_TOOL: Anthropic.Tool = {
       },
       title: {
         type: 'string',
-        description: 'Short imperative to-do in Dutch, max ~10 words, e.g. "Vervangend handvat opsturen naar Lisa". Empty when found is false.',
+        description: 'Short imperative to-do in Dutch, max ~10 words, e.g. "Vervangend handvat opsturen naar Lisa de Vries" (the customer by full name). Empty when found is false.',
       },
       details: {
         type: 'string',
         description: 'Everything needed to do it, in Dutch: product, size/colour, quantity, order number, address or other specifics from the conversation. Short lines. Empty when there are no details.',
       },
+      ship: {
+        type: 'boolean',
+        description: 'true when the action is sending something to the customer by post (a product, replacement, missing item)',
+      },
+      address: {
+        type: 'object',
+        description: 'The delivery address the customer gave in the conversation for this shipment. All fields empty when the conversation contains no address; never invent or guess one.',
+        properties: {
+          name: { type: 'string', description: 'Recipient name as given, else the customer name; empty when there is no address' },
+          address_1: { type: 'string', description: 'Street and house number (with addition), e.g. "Kerkstraat 12A"' },
+          postcode: { type: 'string' },
+          city: { type: 'string' },
+          country: { type: 'string', description: 'ISO 3166-1 alpha-2 code, e.g. NL, BE, DE' },
+        },
+        required: ['name', 'address_1', 'postcode', 'city', 'country'],
+        additionalProperties: false,
+      },
     },
-    required: ['found', 'title', 'details'],
+    required: ['found', 'title', 'details', 'ship', 'address'],
     additionalProperties: false,
   },
 }
@@ -365,7 +383,7 @@ export async function suggestTodo(params: {
   contact: string
   existingTodos: string[]
   conversationId?: number
-}): Promise<{ found: boolean; title: string; details: string }> {
+}): Promise<{ found: boolean; title: string; details: string; ship: boolean; address: ShipAddress | null }> {
   const model = await resolveModel()
   const text = `Below is a customer service conversation of a web shop (Speed Rope Shop). Work out the concrete follow-up action the team still has to take for this customer, based on the WHOLE conversation: something the team promised, agreed to, or that the customer is clearly waiting for. Typical examples: sending a (replacement) product, sending a missing item, processing a return or refund, checking stock and getting back to them.
 
@@ -375,6 +393,8 @@ Rules:
 - Ignore actions that the conversation shows are already done.
 - Put concrete specifics (product, variant, quantity, order number, address) in details, only if they appear in the conversation. Never invent them.
 - If there is no open action, set found to false.
+- When the action is sending something to the customer, set ship to true and name the customer in the title by their full name ("Verstuur uncoated kabel naar Daphne Stinis").
+- address: only a delivery address the customer wrote in the conversation (often a new or different one than in their order). If several, the latest one. If none, leave every address field empty: the order address is filled in separately.
 ${params.existingTodos.length ? `- These to-do's already exist for this customer; do not propose them again:\n${params.existingTodos.map(t => `  - ${t}`).join('\n')}\n` : ''}
 Customer: ${params.customerName || 'unknown'} (${params.contact})
 
@@ -405,7 +425,14 @@ Call propose_todo with your answer.`
     }
   }
   if (!toolUse) throw new Error('Claude gaf geen to-do terug')
-  const input = toolUse.input as { found?: boolean; title?: string; details?: string }
+  const input = toolUse.input as { found?: boolean; title?: string; details?: string; ship?: boolean; address?: unknown }
   const title = (input.title || '').trim()
-  return { found: !!input.found && !!title, title, details: (input.details || '').trim() }
+  const address = cleanShipAddress(input.address)
+  return {
+    found: !!input.found && !!title,
+    title,
+    details: (input.details || '').trim(),
+    ship: !!input.ship,
+    address: address?.address_1 ? address : null,
+  }
 }

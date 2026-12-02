@@ -1,8 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Sparkles } from 'lucide-react'
+import { Loader2, Sparkles, Truck } from 'lucide-react'
 import Sheet from './Sheet'
+import AddressFields from './AddressFields'
+import { addressProblem, type ShipAddress } from '@/lib/shipping'
+
+const EMPTY_ADDRESS: ShipAddress = { name: '', address_1: '', postcode: '', city: '', country: 'NL' }
 
 /** Tells the to-do list (and anything else) that the to-do's changed. */
 export function announceTodosChanged() {
@@ -18,6 +22,10 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
   const [details, setDetails] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [ship, setShip] = useState(false)
+  const [address, setAddress] = useState<ShipAddress>(EMPTY_ADDRESS)
+  // Where the address came from, shown above the fields: 'gesprek', 'bestelling #1234' or none
+  const [addressSource, setAddressSource] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -34,6 +42,15 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
         setFound(data.found)
         setTitle(data.title || '')
         setDetails(data.details || '')
+        setShip(!!data.ship)
+        // The customer's own (new) address from the conversation wins over the order's
+        if (data.address) {
+          setAddress(data.address)
+          setAddressSource('Adres uit het gesprek')
+        } else if (data.order_address) {
+          setAddress(data.order_address)
+          setAddressSource(`Adres uit bestelling #${data.order_number}`)
+        }
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : 'Voorstel mislukt')
       } finally {
@@ -50,7 +67,7 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
       const res = await fetch('/api/todos', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversation_id: conversationId, title, details }),
+        body: JSON.stringify({ conversation_id: conversationId, title, details, ship, ship_address: ship ? address : null }),
       })
       if (!res.ok) throw new Error((await res.json()).error || 'Opslaan mislukt')
       announceTodosChanged()
@@ -98,6 +115,18 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
                 className="w-full bg-surface-2 text-text-primary text-base md:text-sm px-4 py-3 rounded-xl outline-none border border-border focus:border-accent resize-none"
               />
             </label>
+            <label className="flex items-center gap-3 min-h-11 cursor-pointer">
+              <input type="checkbox" checked={ship} onChange={e => setShip(e.target.checked)} className="w-5 h-5 accent-accent" />
+              <Truck className="w-4 h-4 text-text-tertiary" />
+              <span className="text-text-primary text-sm">Verzenden <span className="text-text-tertiary">· label via MyParcel</span></span>
+            </label>
+            {ship && (
+              <div className="space-y-2">
+                <p className="text-text-tertiary text-xs">{addressSource || 'Geen adres gevonden. Vul het in, of later bij het printen.'}</p>
+                <AddressFields value={address} onChange={setAddress} />
+                {addressProblem(address) && <p className="text-warning text-xs">{addressProblem(address)}</p>}
+              </div>
+            )}
           </>
         )}
 

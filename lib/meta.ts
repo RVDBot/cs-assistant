@@ -187,3 +187,12 @@ export async function deleteMetaTemplate(name: string): Promise<void> {
   const { wabaId } = requireConfig('token', 'wabaId')
   await graph(`${wabaId}/message_templates?name=${encodeURIComponent(name)}`, { method: 'DELETE' })
 }
+
+/**
+ * Subscribes the token's own app to the account's webhooks (what Meta's API Setup screen
+ * would do), so Meta sends this app the messages for the number.
+ */
+export async function subscribeMetaApp(): Promise<void> {
+  const { wabaId } = requireConfig('token', 'wabaId')
+  await graph(`${wabaId}/subscribed_apps`, { method: 'POST', json: {} })
+}

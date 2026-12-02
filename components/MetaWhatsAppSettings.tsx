@@ -62,14 +62,16 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 export default function MetaWhatsAppSettings({ values, onChange }: Props) {
   const provider = values.whatsapp_provider === 'meta' ? 'meta' : 'twilio'
   const [testing, setTesting] = useState(false)
+  const [linking, setLinking] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const webhookUrl = values.base_url ? `${values.base_url.replace(/\/$/, '')}/api/whatsapp/webhook` : ''
 
-  async function test() {
-    setTesting(true)
+  async function test(path: '/api/whatsapp/test' | '/api/whatsapp/subscribe' = '/api/whatsapp/test') {
+    const setBusy = path === '/api/whatsapp/test' ? setTesting : setLinking
+    setBusy(true)
     setResult(null)
     try {
-      const res = await fetch('/api/whatsapp/test', { method: 'POST' })
+      const res = await fetch(path, { method: 'POST' })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) setResult({ ok: false, text: data.error || 'Test mislukt' })
       else setResult({
@@ -79,7 +81,7 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
     } catch {
       setResult({ ok: false, text: 'Test mislukt: geen verbinding' })
     } finally {
-      setTesting(false)
+      setBusy(false)
     }
   }
 
@@ -116,22 +118,31 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
       <Input label="Access token (system user)" secret value={values.meta_access_token} onChange={v => onChange('meta_access_token', v)} placeholder="EAAG…" />
       <Input label="App secret" secret value={values.meta_app_secret} onChange={v => onChange('meta_app_secret', v)}
         hint="Uit je Meta-app: Instellingen → Basis → App-geheim. Hiermee controleert de app dat meldingen echt van Meta komen." />
-      <Input label="Telefoonnummer-ID" value={values.meta_phone_number_id} onChange={v => onChange('meta_phone_number_id', v)} placeholder="1234567890" />
-      <Input label="WhatsApp-account-ID" value={values.meta_waba_id} onChange={v => onChange('meta_waba_id', v)} placeholder="1234567890" />
+      <Input label="Telefoonnummer-ID" value={values.meta_phone_number_id} onChange={v => onChange('meta_phone_number_id', v)} placeholder="1234567890"
+        hint="In je Meta-app: Use cases → Connect on WhatsApp → Customize → Production number → je nummer. Niet het ID van het testnummer." />
+      <Input label="Messaging account ID" value={values.meta_waba_id} onChange={v => onChange('meta_waba_id', v)} placeholder="1234567890"
+        hint="Business-instellingen → Accounts → Messaging accounts → Speed Rope Shop: het ID onder de naam (vroeger heette dit WhatsApp Business Account ID)." />
       <CopyRow label="Webhook-URL (kopieer naar je Meta-app)" value={webhookUrl} />
       <CopyRow label="Verify token (kopieer naar je Meta-app)" value={values.meta_verify_token} />
 
       <div className="space-y-1.5">
-        <button type="button" onClick={test} disabled={testing}
-          className="h-10 flex items-center gap-1.5 text-sm md:text-xs bg-surface-2 text-text-primary px-4 rounded-lg hover:bg-border transition-colors disabled:opacity-50">
-          {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-          {testing ? 'Bezig met testen…' : 'Test verbinding'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => test()} disabled={testing || linking}
+            className="h-10 flex items-center gap-1.5 text-sm md:text-xs bg-surface-2 text-text-primary px-4 rounded-lg hover:bg-border transition-colors disabled:opacity-50">
+            {testing ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+            {testing ? 'Bezig met testen…' : 'Test verbinding'}
+          </button>
+          <button type="button" onClick={() => test('/api/whatsapp/subscribe')} disabled={testing || linking}
+            className="h-10 flex items-center gap-1.5 text-sm md:text-xs bg-surface-2 text-text-primary px-4 rounded-lg hover:bg-border transition-colors disabled:opacity-50">
+            {linking ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
+            {linking ? 'Bezig met koppelen…' : 'App koppelen'}
+          </button>
+        </div>
         {result
           ? <p className={`text-[11px] flex items-start gap-1 ${result.ok ? 'text-success' : 'text-danger'}`}>
               {result.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}{result.text}
             </p>
-          : <p className="text-text-tertiary text-[11px]">Test de opgeslagen gegevens: sla eerst op.</p>}
+          : <p className="text-text-tertiary text-[11px]">Werkt met de opgeslagen gegevens: sla eerst op. "App koppelen" is nodig als je eigen app niet bij de gekoppelde apps staat.</p>}
       </div>
 
       <details className="bg-surface-2 rounded-lg px-3 py-2 text-xs text-text-secondary">
@@ -139,9 +150,9 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
         <ol className="list-decimal pl-4 space-y-1.5 py-2">
           <li>Maak op developers.facebook.com een app van het type <b>Business</b>, koppel hem aan het bedrijfsaccount Speed Rope Shop en voeg het product <b>WhatsApp</b> toe.</li>
           <li>Business-instellingen → <b>Systeemgebruikers</b>: maak een systeemgebruiker (beheerder), wijs het WhatsApp-account (volledige controle) en de app toe, en genereer een token met <i>business_management</i>, <i>whatsapp_business_management</i> en <i>whatsapp_business_messaging</i>. Plak het token hierboven.</li>
-          <li>Neem uit de app (WhatsApp → API-instellingen) het <b>telefoonnummer-ID</b> en het <b>WhatsApp-account-ID</b> over, en uit Instellingen → Basis het <b>app secret</b>. Sla op.</li>
-          <li>WhatsApp → Configuratie in je Meta-app: vul de webhook-URL en het verify token hierboven in, klik Verifiëren en abonneer op het veld <b>messages</b> (en <b>message_template_status_update</b>). Zet de app op <b>Live</b>.</li>
-          <li>Klik <b>Test verbinding</b>: je nummer, naam en je eigen app moeten bij de gekoppelde apps staan.</li>
+          <li>Vul het <b>telefoonnummer-ID</b> (Production number in je Meta-app), het <b>Messaging account ID</b> (Business-instellingen → Messaging accounts) en het <b>app secret</b> (App settings → Basic) in. Sla op.</li>
+          <li>In je Meta-app bij de webhook-instellingen: vul de webhook-URL en het verify token hierboven in, klik Verify and save en abonneer op <b>messages</b> en <b>message_template_status_update</b>. Publiceer de app (Publish).</li>
+          <li>Klik <b>App koppelen</b> en daarna <b>Test verbinding</b>: je nummer, naam en je eigen app moeten bij de gekoppelde apps staan. Het API Setup-scherm van Meta heb je hiervoor niet nodig.</li>
           <li>Stuur vanaf je eigen telefoon een WhatsApp naar het zakelijke nummer. In de logs moet "Meta-melding ontvangen (genegeerd…)" staan. Zo weet je dat Meta-meldingen binnenkomen.</li>
           <li>WhatsApp Manager → <b>Betaalinstellingen</b>: voeg je eigen betaalmethode toe (voor templates; antwoorden binnen 24 uur zijn gratis).</li>
           <li>Kies hierboven <b>Meta (rechtstreeks)</b>, sla op en bevestig. Stuur een testbericht heen en weer.</li>

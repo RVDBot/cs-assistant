@@ -57,4 +57,5 @@ test('the error code is read from a provider error message', async () => {
   const { errorCodeFrom } = await import('../lib/message-status.ts')
   assert.equal(errorCodeFrom('Meta: Re-engagement message (code 131047)'), '131047')
   assert.equal(errorCodeFrom('Twilio credentials not configured'), null)
+  assert.equal(errorCodeFrom('Meta: Application does not have permission (code 10, subcode 2494049): Je account …'), '10')
 })

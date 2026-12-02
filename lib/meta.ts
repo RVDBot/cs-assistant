@@ -48,7 +48,11 @@ async function graph<T = any>(path: string, init: { method?: string; json?: unkn
   const data = await res.json().catch(() => ({})) as any
   if (!res.ok || data?.error) {
     const err = data?.error
-    throw new Error(err ? `Meta: ${err.message || 'fout'}${err.code ? ` (code ${err.code})` : ''}` : `Meta: HTTP ${res.status}`)
+    if (!err) throw new Error(`Meta: HTTP ${res.status}`)
+    // Everything Meta says about the cause: the subcode and the explanation for people
+    const code = err.code ? ` (code ${err.code}${err.error_subcode ? `, subcode ${err.error_subcode}` : ''})` : ''
+    const detail = [err.error_user_title, err.error_user_msg, err.error_data?.details].filter(Boolean).join(' — ')
+    throw new Error(`Meta: ${err.message || 'fout'}${code}${detail ? `: ${detail}` : ''}${err.fbtrace_id ? ` [trace ${err.fbtrace_id}]` : ''}`)
   }
   return data as T
 }

@@ -1,5 +1,5 @@
 import { getDb } from './db'
-import { mediaKindFor, mediaPayload, textPayload, templatePayload, reactionPayload, readPayload, typingPayload } from './meta-format'
+import { mediaKindFor, mediaPayload, textPayload, templatePayload, reactionPayload, readPayload, typingPayload, tokenProblems, type TokenInfo } from './meta-format'
 
 // WhatsApp via Meta's own Cloud API (Graph API), with a system user token of the business.
 
@@ -144,8 +144,12 @@ export async function sendMetaTyping(messageId: string): Promise<void> {
 }
 
 /** Checks the settings against Meta: the number, its name and quality, and the subscribed apps. */
-export async function testMetaConnection(): Promise<{ number: string; name: string; quality: string; subscribedApps: string[] }> {
-  const { phoneNumberId, wabaId } = requireConfig('token', 'phoneNumberId', 'wabaId')
+export async function testMetaConnection(): Promise<{
+  number: string; name: string; quality: string; subscribedApps: string[]; app: string; scopes: string[]; problems: string[]
+}> {
+  const { token, phoneNumberId, wabaId } = requireConfig('token', 'phoneNumberId', 'wabaId')
+  // What the token may do, per Meta: the usual cause of "no permission" (code 10)
+  const debug = await graph<{ data?: TokenInfo & { application?: string } }>(`debug_token?input_token=${encodeURIComponent(token)}`).catch(() => null)
   const phone = await graph<{ display_phone_number?: string; verified_name?: string; quality_rating?: string }>(
     `${phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`)
   const apps = await graph<{ data?: Array<{ whatsapp_business_api_data?: { name?: string; id?: string } }> }>(`${wabaId}/subscribed_apps`)
@@ -154,6 +158,9 @@ export async function testMetaConnection(): Promise<{ number: string; name: stri
     name: phone.verified_name || '',
     quality: phone.quality_rating || '',
     subscribedApps: (apps.data || []).map(a => a.whatsapp_business_api_data?.name || a.whatsapp_business_api_data?.id || '?'),
+    app: debug?.data?.application || '',
+    scopes: debug?.data?.scopes || [],
+    problems: debug?.data ? tokenProblems(debug.data, wabaId) : ['De rechten van het token konden niet worden opgevraagd'],
   }
 }
 

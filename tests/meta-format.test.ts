@@ -162,3 +162,13 @@ test('a conversation key only yields a phone number when it is one', async () =>
   assert.equal(phoneFromCustomerKey(''), null)
   assert.equal(phoneFromCustomerKey(null), null)
 })
+
+test('the token check says what is missing for sending', async () => {
+  const { tokenProblems } = await import('../lib/meta-format.ts')
+  const full = ['business_management', 'whatsapp_business_management', 'whatsapp_business_messaging']
+  assert.deepEqual(tokenProblems({ is_valid: true, scopes: full, granular_scopes: [{ scope: 'whatsapp_business_messaging', target_ids: ['136'] }] }, '136'), [])
+  assert.match(tokenProblems({ is_valid: true, scopes: ['business_management', 'whatsapp_business_management'] }, '136')[0], /whatsapp_business_messaging/)
+  assert.match(tokenProblems({ is_valid: true, scopes: full, granular_scopes: [{ scope: 'whatsapp_business_messaging', target_ids: ['999'] }] }, '136')[0], /136/)
+  assert.match(tokenProblems({ is_valid: false, scopes: full }, '136')[0], /ongeldig|verlopen/)
+  assert.deepEqual(tokenProblems({ is_valid: true, scopes: full, granular_scopes: [{ scope: 'whatsapp_business_messaging' }] }, '136'), [])
+})

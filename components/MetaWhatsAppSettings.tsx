@@ -63,7 +63,7 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
   const provider = values.whatsapp_provider === 'meta' ? 'meta' : 'twilio'
   const [testing, setTesting] = useState(false)
   const [linking, setLinking] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [result, setResult] = useState<{ ok: boolean; text: string; problems?: string[] } | null>(null)
   const webhookUrl = values.base_url ? `${values.base_url.replace(/\/$/, '')}/api/whatsapp/webhook` : ''
 
   async function test(path: '/api/whatsapp/test' | '/api/whatsapp/subscribe' = '/api/whatsapp/test') {
@@ -75,8 +75,10 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) setResult({ ok: false, text: data.error || 'Test mislukt' })
       else setResult({
-        ok: true,
-        text: `${data.number} · ${data.name} · kwaliteit ${data.quality || 'onbekend'}. Gekoppelde apps: ${data.subscribedApps.length ? data.subscribedApps.join(', ') : 'geen'}`,
+        ok: !data.problems?.length,
+        text: `${data.number} · ${data.name} · kwaliteit ${data.quality || 'onbekend'}. Gekoppelde apps: ${data.subscribedApps.length ? data.subscribedApps.join(', ') : 'geen'}.`
+          + (data.app ? ` Token van app "${data.app}" met rechten: ${data.scopes.join(', ') || 'geen'}.` : ''),
+        problems: data.problems,
       })
     } catch {
       setResult({ ok: false, text: 'Test mislukt: geen verbinding' })
@@ -139,9 +141,12 @@ export default function MetaWhatsAppSettings({ values, onChange }: Props) {
           </button>
         </div>
         {result
-          ? <p className={`text-[11px] flex items-start gap-1 ${result.ok ? 'text-success' : 'text-danger'}`}>
-              {result.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}{result.text}
-            </p>
+          ? <>
+              <p className={`text-[11px] flex items-start gap-1 ${result.ok ? 'text-success' : 'text-danger'}`}>
+                {result.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 shrink-0" />}{result.text}
+              </p>
+              {result.problems?.map(p => <p key={p} className="text-[11px] text-danger flex items-start gap-1"><AlertTriangle className="w-3.5 h-3.5 shrink-0" />{p}</p>)}
+            </>
           : <p className="text-text-tertiary text-[11px]">Werkt met de opgeslagen gegevens: sla eerst op. "App koppelen" is nodig als je eigen app niet bij de gekoppelde apps staat.</p>}
       </div>
 

@@ -245,3 +245,24 @@ export function phoneFromCustomerKey(key: string | null | undefined): string | n
   const value = (key || '').replace(/^whatsapp:/i, '').replace(/[\s\-()]/g, '')
   return /^\+?\d{6,}$/.test(value) ? value : null
 }
+
+export interface TokenInfo {
+  is_valid?: boolean
+  scopes?: string[]
+  granular_scopes?: Array<{ scope: string; target_ids?: string[] }>
+}
+
+/** What keeps a token from sending for this account (from Meta's debug_token), in plain Dutch. */
+export function tokenProblems(info: TokenInfo, accountId: string): string[] {
+  if (info.is_valid === false) return ['Het token is ongeldig of verlopen: genereer een nieuw token']
+  const problems: string[] = []
+  const scopes = info.scopes || []
+  for (const scope of ['whatsapp_business_messaging', 'whatsapp_business_management']) {
+    if (!scopes.includes(scope)) problems.push(`Het token mist het recht ${scope}: genereer een nieuw token en vink het aan`)
+  }
+  const targets = info.granular_scopes?.find(s => s.scope === 'whatsapp_business_messaging')?.target_ids
+  if (targets && accountId && !targets.includes(accountId)) {
+    problems.push(`Het token mag niet versturen namens account ${accountId} (wel namens ${targets.join(', ') || 'geen enkel account'}): geef de systeemgebruiker toegang tot dat account en genereer het token opnieuw`)
+  }
+  return problems
+}

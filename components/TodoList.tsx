@@ -1,9 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, History, ChevronDown, ListTodo } from 'lucide-react'
+import { Check, History, ChevronDown, ListTodo, Printer } from 'lucide-react'
 import TodoArchive from './TodoArchive'
+import LabelSheet from './LabelSheet'
 import { formatContactName } from '@/lib/utils'
+import { findNameInTitle } from '@/lib/shipping'
 
 interface Todo {
   id: number
@@ -13,6 +15,21 @@ interface Todo {
   customer_name: string | null
   customer_phone: string | null
   customer_email: string | null
+  ship: boolean
+  label_printed_at: string | null
+}
+
+// The title with the customer's name in it shown as a link (the whole line opens the conversation)
+function TitleWithName({ title, name }: { title: string; name: string | null }) {
+  const at = findNameInTitle(title, name)
+  if (!at) return <>{title}</>
+  return (
+    <>
+      {title.slice(0, at.start)}
+      <span className="text-accent font-medium">{title.slice(at.start, at.end)}</span>
+      {title.slice(at.end)}
+    </>
+  )
 }
 
 const COLLAPSED_KEY = 'todos-collapsed'
@@ -24,6 +41,8 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
   const [todos, setTodos] = useState<Todo[]>([])
   const [doneCount, setDoneCount] = useState(0)
   const [showArchive, setShowArchive] = useState(false)
+  // null = closed; { only } = opened from one to-do's own button
+  const [labels, setLabels] = useState<{ only?: number } | null>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [ticked, setTicked] = useState<Set<number>>(new Set())
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
@@ -84,6 +103,9 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
   // Hidden until there is anything at all; with only finished ones the header stays for the archive
   if (!todos.length && !doneCount) return null
 
+  const shipTodos = todos.filter(t => t.ship)
+  const toPrint = shipTodos.filter(t => !t.label_printed_at).length
+
   return (
     <div className="border-b border-border bg-surface-1">
       <div className="flex items-center">
@@ -106,6 +128,17 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
             </>
           )}
         </button>
+        {shipTodos.length > 0 && (
+          <button
+            onClick={() => setLabels({})}
+            aria-label="Labels printen"
+            title="Labels printen via MyParcel"
+            className="h-10 px-2 shrink-0 flex items-center gap-1 text-text-tertiary hover:text-text-primary"
+          >
+            <Printer className="w-4 h-4" />
+            {toPrint > 0 && <span className="text-xs font-medium text-accent">{toPrint}</span>}
+          </button>
+        )}
         <button
           onClick={() => setShowArchive(true)}
           aria-label="Archief van to-do's"
@@ -117,12 +150,14 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
       </div>
 
       {showArchive && <TodoArchive onClose={() => setShowArchive(false)} onSelect={onSelect} />}
+      {labels && <LabelSheet only={labels.only} onClose={() => { setLabels(null); load() }} />}
 
       {!collapsed && todos.length > 0 && (
         <ul className="pb-1">
           {todos.map(t => {
             const done = ticked.has(t.id)
-            const who = t.conversation_id
+            const nameInTitle = !!t.conversation_id && !!findNameInTitle(t.title, t.customer_name)
+            const who = t.conversation_id && !nameInTitle
               ? formatContactName(t.customer_name, t.customer_phone || '', t.customer_email)
               : null
             return (
@@ -139,14 +174,29 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
                 <button
                   onClick={() => t.conversation_id && onSelect(t.conversation_id)}
                   disabled={!t.conversation_id}
-                  className="flex-1 min-w-0 text-left py-2.5 pr-4"
+                  className={`flex-1 min-w-0 text-left py-2.5 ${t.ship ? 'pr-1' : 'pr-4'}`}
                 >
-                  <div className={`text-sm transition-colors ${done ? 'line-through text-text-tertiary' : 'text-text-primary'}`}>{t.title}</div>
+                  <div className={`text-sm transition-colors ${done ? 'line-through text-text-tertiary' : 'text-text-primary'}`}>
+                    {t.conversation_id ? <TitleWithName title={t.title} name={t.customer_name} /> : t.title}
+                  </div>
                   {t.details && (
                     <div className="text-xs text-text-tertiary whitespace-pre-line line-clamp-2">{t.details}</div>
                   )}
                   {who && <div className="text-[11px] text-accent mt-0.5 truncate">{who}</div>}
+                  {t.label_printed_at && (
+                    <div className="text-[11px] text-success mt-0.5 flex items-center gap-1"><Check className="w-3 h-3" /> Label geprint</div>
+                  )}
                 </button>
+                {t.ship && (
+                  <button
+                    onClick={() => setLabels({ only: t.id })}
+                    aria-label="Label printen"
+                    title="Label printen via MyParcel"
+                    className="h-11 px-3 mr-1 shrink-0 flex items-center gap-1 text-xs text-text-tertiary hover:text-accent"
+                  >
+                    <Printer className="w-4 h-4" /> Label
+                  </button>
+                )}
               </li>
             )
           })}

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isTwilioMediaUrl, webhookUrls, alertDue } from '../lib/twilio-guard.ts'
+import { isTwilioMediaUrl, webhookUrls, receivedUrls, alertDue } from '../lib/twilio-guard.ts'
 
 test('a media URL on api.twilio.com over https is accepted', () => {
   assert.equal(isTwilioMediaUrl('https://api.twilio.com/2010-04-01/Accounts/AC1/Messages/MM1/Media/ME1'), true)
@@ -31,6 +31,26 @@ test('both the App URL setting and BASE_URL are candidates, so a small differenc
   )
   assert.deepEqual(webhookUrls(['https://a.nl/', 'https://a.nl'], '/x'), ['https://a.nl/x'])
   assert.deepEqual(webhookUrls(['', 'https://a.nl'], '/x'), ['https://a.nl/x'])
+})
+
+test('the URL as Twilio actually requested it counts, query string included, like Twilio\'s own SDK checks it', () => {
+  const urls = receivedUrls({ proto: 'https', host: 'cs.a.nl', search: '?bron=wa' }, '/api/twilio/webhook')
+  assert.ok(urls.includes('https://cs.a.nl/api/twilio/webhook?bron=wa'))
+})
+
+test('a webhook set to http:// in Twilio still checks out after the redirect to https', () => {
+  const urls = receivedUrls({ proto: 'https', host: 'cs.a.nl', search: '' }, '/api/twilio/webhook')
+  assert.deepEqual(urls, ['https://cs.a.nl/api/twilio/webhook', 'http://cs.a.nl/api/twilio/webhook'])
+})
+
+test('the received URL always uses the route\'s own path, so a signature for another endpoint never fits', () => {
+  for (const url of receivedUrls({ proto: 'https', host: 'cs.a.nl', search: '' }, '/api/twilio/status')) {
+    assert.ok(new URL(url).pathname === '/api/twilio/status')
+  }
+})
+
+test('without a host header there is no received URL', () => {
+  assert.deepEqual(receivedUrls({ proto: 'https', host: '', search: '' }, '/x'), [])
 })
 
 test('a refused-webhook alert goes out at most once an hour', () => {

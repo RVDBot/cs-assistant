@@ -4,8 +4,8 @@ import { getDb } from '@/lib/db'
 import { detectLanguage, translateToDutch } from '@/lib/claude'
 import { log } from '@/lib/logger'
 import { validateTwilioSignature } from '@/lib/security'
-import { webhookUrls, alertDue } from '@/lib/twilio-guard'
-import { getPublicBaseUrlCandidates } from '@/lib/public-url'
+import { alertDue } from '@/lib/twilio-guard'
+import { twilioSignedUrls } from '@/lib/twilio-webhook'
 import { downloadAndStoreMedia } from '@/lib/media'
 import { sendPushToAllDevices } from '@/lib/push'
 
@@ -26,20 +26,17 @@ export async function POST(req: NextRequest) {
 
   // C3 fix: validate Twilio webhook signature
   const signature = req.headers.get('x-twilio-signature') || ''
-  // Fail closed: without a public base URL the signature cannot be checked
-  const signedUrls = webhookUrls(getPublicBaseUrlCandidates(), '/api/twilio/webhook')
-  if (signedUrls.length === 0) {
-    const message = 'WhatsApp-webhook geweigerd: stel de App URL in (Instellingen → WhatsApp) of BASE_URL'
-    log('error', 'twilio', message, { ip: req.headers.get('x-forwarded-for') })
-    console.error(`[twilio] ${message}`)
-    alertRefused('Stel de App URL in onder Instellingen → WhatsApp, anders komen klantberichten niet binnen.')
-    return new NextResponse('Forbidden', { status: 403 })
-  }
+  // Fail closed: only a request signed by Twilio for one of our own URLs gets in
+  const signedUrls = twilioSignedUrls(req, '/api/twilio/webhook')
   if (!signedUrls.some(url => validateTwilioSignature(url, params, signature))) {
-    log('error', 'twilio', 'Ongeldige webhook signature', { ip: req.headers.get('x-forwarded-for'), checked: signedUrls })
+    log('error', 'twilio', 'Ongeldige webhook signature', {
+      ip: req.headers.get('x-forwarded-for'),
+      from: params.From || null,
+      checked: signedUrls,
+    })
     console.error('[twilio] Ongeldige webhook signature, gecontroleerd tegen', signedUrls.join(', '))
-    // A wrong App URL looks exactly like this, and customers would wait unnoticed
-    alertRefused('De App URL komt niet overeen met de webhook-URL in Twilio. Controleer Instellingen → WhatsApp.')
+    // A webhook URL in Twilio that doesn't match looks exactly like this; customers would wait unnoticed
+    alertRefused('Een WhatsApp-bericht kwam niet door de controle. Bekijk de Logs en de webhook-URL in Twilio.')
     return new NextResponse('Forbidden', { status: 403 })
   }
 

@@ -108,6 +108,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [windowTimeLeft, setWindowTimeLeft] = useState<number | null>(null)
   const [lightbox, setLightbox] = useState<{ src: string; filename: string } | null>(null)
   const [attachedFiles, setAttachedFiles] = useState<File[]>([])
+  // Attachments already stored on the server (the invoice pdf), sent along as media
+  const [attachedMedia, setAttachedMedia] = useState<Array<{ id: string; contentType: string; name: string }>>([])
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -233,6 +235,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     setShowMerge(false)
     setSelectedTemplate(null)
     setTemplateVars({})
+    // An invoice belongs to this customer: never carry it into another conversation
+    setAttachedMedia([])
     load()
     // Fetch order count from DB (no WC API call)
     fetch(`/api/orders?conversation_id=${conversationId}&count=1`)
@@ -305,13 +309,27 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     if (allowed.length) setAttachedFiles(prev => [...prev, ...allowed])
   }
 
+  /** "Factuur toevoegen" in the order details: pdf + line in the reply box, via the customer's channel */
+  function attachInvoice(invoice: { media: { id: string; contentType: string; name: string }; text: string }) {
+    setAttachedMedia(prev => [...prev.filter(m => m.id !== invoice.media.id), invoice.media])
+    setManualText(prev => (prev.trim() ? prev : invoice.text))
+    const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound')
+    const ch = lastInbound?.channel
+    if ((ch === 'email' && conversation?.customer_email) || (ch === 'whatsapp' && conversation?.customer_phone)) {
+      setSendChannel(ch)
+      onChannelChange?.(ch)
+    }
+    setShowOrders(false)
+    setTimeout(() => inputRef.current?.focus(), 50)
+  }
+
   async function sendManual() {
-    if (!conversation || (!manualText.trim() && !attachedFiles.length) || sending) return
+    if (!conversation || (!manualText.trim() && !attachedFiles.length && !attachedMedia.length) || sending) return
     setSending(true)
     setUploading(attachedFiles.length > 0)
     try {
       // Upload files first
-      let media: Array<{ id: string; contentType: string }> | undefined
+      let media: Array<{ id: string; contentType: string; name?: string }> | undefined
       if (attachedFiles.length > 0) {
         media = []
         for (const file of attachedFiles) {
@@ -324,6 +342,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         }
       }
       setUploading(false)
+      if (attachedMedia.length) media = [...(media || []), ...attachedMedia]
 
       const res = await fetch('/api/messages', {
         method: 'POST',
@@ -338,6 +357,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       if (res.ok) {
         setManualText('')
         setAttachedFiles([])
+        setAttachedMedia([])
         onMessageSent?.()
         await load()
       }
@@ -648,7 +668,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   {/* WhatsApp media (images, videos, audio) */}
                   {msg.media_url && (() => {
                     try {
-                      const items = JSON.parse(msg.media_url) as Array<{ id?: string; url?: string; contentType: string }>
+                      const items = JSON.parse(msg.media_url) as Array<{ id?: string; url?: string; contentType: string; name?: string }>
                       return (
                         <div className="mb-2 space-y-2">
                           {items.map((m, i) => {
@@ -683,7 +703,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                             }
                             return (
                               <a key={i} href={src} target="_blank" rel="noopener noreferrer" className="text-accent text-sm underline">
-                                📎 Bijlage
+                                📎 {m.name || 'Bijlage'}
                               </a>
                             )
                           })}
@@ -864,8 +884,21 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files) }}
         >
           {/* Attached file previews */}
-          {attachedFiles.length > 0 && (
+          {(attachedFiles.length > 0 || attachedMedia.length > 0) && (
             <div className="px-4 pt-3 flex gap-2 flex-wrap">
+              {attachedMedia.map(m => (
+                <div key={m.id} className="h-10 flex items-center gap-1.5 pl-3 pr-1 rounded-lg border border-border bg-surface-2 text-xs text-text-primary">
+                  <FileText className="w-4 h-4 text-text-tertiary shrink-0" />
+                  <span className="truncate max-w-[180px]">{m.name}</span>
+                  <button
+                    onClick={() => setAttachedMedia(prev => prev.filter(x => x.id !== m.id))}
+                    aria-label="Bijlage verwijderen"
+                    className="w-8 h-8 flex items-center justify-center text-text-tertiary hover:text-danger"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
               {attachedFiles.map((f, i) => (
                 <div key={i} className="relative group">
                   {f.type.startsWith('image/') ? (
@@ -943,7 +976,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             )}
             <button
               onClick={sendManual}
-              disabled={sending || (!manualText.trim() && !attachedFiles.length)}
+              disabled={sending || (!manualText.trim() && !attachedFiles.length && !attachedMedia.length)}
               aria-label="Versturen"
               className="w-10 h-10 flex items-center justify-center bg-accent disabled:opacity-40 text-white rounded-full hover:bg-accent-hover transition-colors shrink-0"
             >
@@ -1039,6 +1072,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           conversationId={conversation.id}
           onClose={() => setShowOrders(false)}
           onOrderCountChange={setOrderCount}
+          onAttachInvoice={attachInvoice}
         />
       )}
 

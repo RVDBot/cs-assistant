@@ -2,7 +2,7 @@
 
 import Sheet from './Sheet'
 import { useState, useEffect } from 'react'
-import { X, Loader2, ChevronDown, ExternalLink, Trash2, Search, Package, MapPin, Truck, AlertCircle, RefreshCw, Phone, Mail, Hash, SearchIcon, Printer } from 'lucide-react'
+import { X, Loader2, ChevronDown, ExternalLink, Trash2, Search, Package, MapPin, Truck, AlertCircle, RefreshCw, Phone, Mail, Hash, SearchIcon, Printer, FileText } from 'lucide-react'
 
 interface Address {
   first_name: string
@@ -54,6 +54,8 @@ interface Props {
   conversationId: number
   onClose: () => void
   onOrderCountChange?: (count: number) => void
+  /** "Factuur toevoegen": the invoice pdf and a line for the reply box */
+  onAttachInvoice?: (invoice: { media: { id: string; contentType: string; name: string }; text: string }) => void
 }
 
 const STATUS_COLORS: Record<string, string> = {
@@ -118,7 +120,7 @@ function sortByDateDesc(orders: Order[]): Order[] {
   return [...orders].sort((a, b) => new Date(b.dateCreated).getTime() - new Date(a.dateCreated).getTime())
 }
 
-export default function OrdersModal({ conversationId, onClose, onOrderCountChange }: Props) {
+export default function OrdersModal({ conversationId, onClose, onOrderCountChange, onAttachInvoice }: Props) {
   const [orders, setOrders] = useState<Order[]>([])
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
@@ -133,6 +135,8 @@ export default function OrdersModal({ conversationId, onClose, onOrderCountChang
   const [showLabelDropdown, setShowLabelDropdown] = useState(false)
   const [labelLoading, setLabelLoading] = useState(false)
   const [labelResult, setLabelResult] = useState<{ url?: string | null; error?: string } | null>(null)
+  const [invoiceLoading, setInvoiceLoading] = useState(false)
+  const [invoiceError, setInvoiceError] = useState<string | null>(null)
 
   useEffect(() => {
     loadCachedOrders()
@@ -265,6 +269,32 @@ export default function OrdersModal({ conversationId, onClose, onOrderCountChang
     { id: 'klein_pakket', label: 'Klein pakket' },
     { id: 'normaal_pakket', label: 'Normaal pakket' },
   ]
+
+  // An error belongs to the order it was asked for
+  useEffect(() => { setInvoiceError(null) }, [selectedOrderId])
+
+  async function attachInvoice(orderId: number) {
+    if (!onAttachInvoice) return
+    setInvoiceLoading(true)
+    setInvoiceError(null)
+    try {
+      const res = await fetch(`/api/orders/${orderId}/invoice`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation_id: conversationId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setInvoiceError(data.error || 'Factuur ophalen mislukt')
+      } else {
+        onAttachInvoice(data)
+      }
+    } catch {
+      setInvoiceError('Factuur ophalen mislukt: geen verbinding')
+    } finally {
+      setInvoiceLoading(false)
+    }
+  }
 
   async function createLabel() {
     if (!selectedOrder) return
@@ -415,6 +445,21 @@ export default function OrdersModal({ conversationId, onClose, onOrderCountChang
                       Verwijderen
                     </button>
                   </div>
+
+                  {/* Invoice into the reply box */}
+                  {onAttachInvoice && (
+                    <div>
+                      <button
+                        onClick={() => attachInvoice(selectedOrder.id)}
+                        disabled={invoiceLoading}
+                        className="flex items-center gap-1.5 text-xs bg-accent hover:bg-accent-hover disabled:opacity-50 text-white px-3 py-2 rounded-md transition-colors"
+                      >
+                        {invoiceLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+                        {invoiceLoading ? 'Factuur ophalen…' : 'Factuur toevoegen'}
+                      </button>
+                      {invoiceError && <p className="mt-1.5 text-[11px] text-danger">{invoiceError}</p>}
+                    </div>
+                  )}
 
                   {/* Customer contact info */}
                   {(selectedOrder.billing.email || selectedOrder.billing.phone) && (

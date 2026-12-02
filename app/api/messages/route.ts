@@ -4,7 +4,9 @@ import { sendWhatsAppMessage } from '@/lib/twilio'
 import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { log } from '@/lib/logger'
 import { getPublicBaseUrl } from '@/lib/public-url'
-import { signMediaPath } from '@/lib/media-signature'
+import { signMediaPath, mediaPath } from '@/lib/media-signature'
+import { readMediaFile } from '@/lib/media'
+import { isSafeMediaId, safeServeType } from '@/lib/file-types'
 import { getSecret } from '@/lib/security'
 import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 
@@ -14,11 +16,14 @@ export async function POST(req: NextRequest) {
     conversation_id: number
     content: string
     channel?: string
-    media?: Array<{ id: string; contentType: string }>
+    media?: Array<{ id: string; contentType: string; name?: string }>
   }
 
   if (!conversation_id || (!content && !media?.length)) {
     return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  }
+  if (media?.some(m => !isSafeMediaId(m.id))) {
+    return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })
   }
 
   const db = getDb()
@@ -47,8 +52,16 @@ export async function POST(req: NextRequest) {
     const inReplyTo = lastEmail?.email_message_id || undefined
     const account = getAccountForConversation(conversation_id)
 
+    // Every attachment (photos, invoice pdf) goes along as a mail attachment
+    const attachments = []
+    for (const m of media || []) {
+      const file = readMediaFile(m.id)
+      if (!file) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })
+      attachments.push({ filename: m.name || m.id, content: file, contentType: safeServeType(m.contentType) })
+    }
+
     try {
-      const result = await sendEmail(conv.customer_email, emailSubject, content, inReplyTo, account?.id)
+      const result = await sendEmail(conv.customer_email, emailSubject, content, inReplyTo, account?.id, attachments)
       emailMessageId = result.messageId
       emailAccountId = result.accountId
       log('info', 'bericht', 'Handmatig email verstuurd', { to: conv.customer_email, account: account?.name }, conversation_id)
@@ -61,7 +74,7 @@ export async function POST(req: NextRequest) {
     // Signed, temporary links: Twilio fetches them without a login cookie
     const mediaUrls = media?.length && publicBase
       ? await Promise.all(media.map(async m =>
-          `${publicBase.replace(/\/$/, '')}/api/media/${encodeURIComponent(m.id)}?type=${encodeURIComponent(m.contentType)}&${await signMediaPath(m.id, getSecret())}`))
+          `${publicBase.replace(/\/$/, '')}${mediaPath(m.id, m.name)}?type=${encodeURIComponent(m.contentType)}&${await signMediaPath(m.id, getSecret())}`))
       : undefined
 
     try {
@@ -76,7 +89,7 @@ export async function POST(req: NextRequest) {
   log('info', 'bericht', 'Handmatig bericht verstuurd', { demo: !sent, channel: sendChannel }, conversation_id)
 
   const mediaJson = media?.length ? JSON.stringify(media) : null
-  const displayContent = content || (media?.length ? '📷 Afbeelding' : '')
+  const displayContent = content || (media?.length ? (media[0].name ? `📎 ${media[0].name}` : '📷 Afbeelding') : '')
 
   const result = db.prepare(`
     INSERT INTO messages (conversation_id, direction, content, content_customer_lang, language, twilio_sid, status, channel, email_subject, email_message_id, email_account_id, media_url)

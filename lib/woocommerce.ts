@@ -102,6 +102,22 @@ function buildTrackingLink(provider: string, number: string, existingLink: strin
   return ''
 }
 
+/**
+ * A request to any REST path of the store (e.g. 'sab/v1/invoices'), with the same key and
+ * query-string authentication as the WooCommerce API. Returns the raw response.
+ */
+export async function storeFetch(restPath: string, params: Record<string, string> = {}): Promise<Response> {
+  const { storeUrl, consumerKey, consumerSecret } = getCredentials()
+  if (!storeUrl || !consumerKey || !consumerSecret) {
+    throw new Error('WooCommerce niet geconfigureerd')
+  }
+  const url = new URL(`${storeUrl}/wp-json/${restPath}`)
+  url.searchParams.set('consumer_key', consumerKey)
+  url.searchParams.set('consumer_secret', consumerSecret)
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
+  return fetch(url.toString(), { signal: AbortSignal.timeout(15000) })
+}
+
 async function wcFetch(endpoint: string, params: Record<string, string> = {}): Promise<unknown> {
   const { storeUrl, consumerKey, consumerSecret } = getCredentials()
   if (!storeUrl || !consumerKey || !consumerSecret) {

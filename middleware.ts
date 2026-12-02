@@ -3,7 +3,7 @@ import { getSecret } from '@/lib/security'
 import { AUTH_COOKIE, readToken, needsRefresh, signToken, authCookieOptions } from '@/lib/auth-token'
 import { getSessionVersion } from '@/lib/auth-store'
 import { buildCsp, setsPageCsp } from '@/lib/csp'
-import { verifyMediaSignature } from '@/lib/media-signature'
+import { verifyMediaSignature, mediaIdFromPath } from '@/lib/media-signature'
 
 export const runtime = 'nodejs'
 
@@ -32,9 +32,9 @@ export async function middleware(req: NextRequest) {
   }
 
   // Media links signed for Twilio open without a session
-  if (pathname.startsWith('/api/media/') && searchParams.has('sig')) {
-    const id = decodeURIComponent(pathname.slice('/api/media/'.length))
-    if (await verifyMediaSignature(id, searchParams.get('exp'), searchParams.get('sig'), getSecret())) {
+  const mediaId = searchParams.has('sig') ? mediaIdFromPath(pathname) : null
+  if (mediaId) {
+    if (await verifyMediaSignature(mediaId, searchParams.get('exp'), searchParams.get('sig'), getSecret())) {
       return pass()
     }
   }

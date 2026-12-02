@@ -79,7 +79,15 @@ export function getAccountForConversation(conversationId: number): EmailAccount 
   return accounts[0]
 }
 
-export async function sendEmail(to: string, subject: string, body: string, inReplyTo?: string, accountId?: number): Promise<{ messageId: string; accountId: number }> {
+export interface EmailAttachment {
+  filename: string
+  content: Buffer
+  contentType: string
+}
+
+export async function sendEmail(
+  to: string, subject: string, body: string, inReplyTo?: string, accountId?: number, attachments?: EmailAttachment[],
+): Promise<{ messageId: string; accountId: number }> {
   let account: EmailAccount | undefined
 
   if (accountId) {
@@ -117,6 +125,9 @@ export async function sendEmail(to: string, subject: string, body: string, inRep
   if (inReplyTo) {
     mailOptions.inReplyTo = inReplyTo
     mailOptions.references = inReplyTo
+  }
+  if (attachments?.length) {
+    mailOptions.attachments = attachments
   }
 
   await transport.sendMail(mailOptions)

@@ -2,6 +2,7 @@ import path from 'path'
 import fs from 'fs'
 import { getDb } from './db'
 import { isTwilioMediaUrl } from './twilio-guard'
+import { isSafeMediaId } from './file-types'
 
 const MEDIA_DIR = path.join(
   path.dirname(process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'cs-assistant.db')),
@@ -29,6 +30,7 @@ function getTwilioCredentials() {
  * Returns null if the file doesn't exist.
  */
 export function readMediaFile(id: string): Buffer | null {
+  if (!isSafeMediaId(id)) return null
   const filePath = path.join(MEDIA_DIR, id)
   if (!fs.existsSync(filePath)) return null
   return fs.readFileSync(filePath)
@@ -57,10 +59,13 @@ export async function downloadAndStoreMedia(twilioUrl: string, contentType: stri
     throw new Error(`Download failed: ${res.status} ${res.statusText}`)
   }
 
-  const buffer = Buffer.from(await res.arrayBuffer())
-  const ext = extensionFromContentType(contentType)
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}${ext}`
+  return storeMedia(Buffer.from(await res.arrayBuffer()), contentType)
+}
 
+/** Stores a file in the media folder and returns its new id. */
+export function storeMedia(buffer: Buffer, contentType: string): string {
+  ensureMediaDir()
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}${extensionFromContentType(contentType)}`
   fs.writeFileSync(path.join(MEDIA_DIR, id), buffer)
   return id
 }

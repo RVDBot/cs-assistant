@@ -41,6 +41,15 @@ const ERRORS: Record<string, string> = {
   '30005': 'onbekend nummer',
   '30006': 'vaste lijn of onbereikbare provider',
   '30008': 'onbekende fout bij de provider',
+  // Meta Cloud API
+  '131047': 'buiten het 24-uursvenster, stuur een template',
+  '131026': 'kon niet bezorgd worden (geen WhatsApp of oude app)',
+  '131049': 'Meta heeft dit marketingbericht niet bezorgd',
+  '131051': 'dit berichttype wordt niet ondersteund',
+  '131052': 'bijlage downloaden mislukt',
+  '131053': 'bijlage uploaden mislukt',
+  '131056': 'te veel berichten naar deze klant, probeer het later opnieuw',
+  '130429': 'te veel berichten tegelijk, probeer het later opnieuw',
 }
 
 /** Why WhatsApp did not deliver, from Twilio's ErrorCode. */

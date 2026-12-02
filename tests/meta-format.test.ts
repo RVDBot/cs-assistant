@@ -1,0 +1,138 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
+import {
+  verifyMetaSignature, customerKey, parseMetaWebhook,
+  textPayload, mediaPayload, templatePayload, reactionPayload, readPayload, typingPayload,
+  templateSlug, checkPlaceholders, checkTemplateBody, TEMPLATE_LANGUAGES,
+} from '../lib/meta-format.ts'
+
+const sign = (body: string, secret: string) => 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+
+test('a webhook signed with the app secret is accepted; anything else is refused', async () => {
+  const body = '{"object":"whatsapp_business_account"}'
+  assert.equal(await verifyMetaSignature(body, sign(body, 'geheim'), 'geheim'), true)
+  assert.equal(await verifyMetaSignature(body, sign(body, 'ander'), 'geheim'), false)
+  assert.equal(await verifyMetaSignature(body + ' ', sign(body, 'geheim'), 'geheim'), false)
+  assert.equal(await verifyMetaSignature(body, null, 'geheim'), false)
+  assert.equal(await verifyMetaSignature(body, sign(body, ''), ''), false)
+})
+
+test('the customer key matches the Twilio conversations, or falls back to the BSUID', () => {
+  assert.equal(customerKey('31612345678', 'NL.123'), 'whatsapp:+31612345678')
+  assert.equal(customerKey(undefined, 'NL.123'), 'whatsapp:NL.123')
+  assert.equal(customerKey(undefined, undefined), null)
+})
+
+const wrap = (value: unknown, field = 'messages') => ({ object: 'whatsapp_business_account', entry: [{ id: 'WABA', changes: [{ field, value }] }] })
+const contact = { profile: { name: 'Sanne' }, wa_id: '31612345678', user_id: 'NL.987' }
+
+test('a batch with a text, a reply, media, a reaction, its removal and statuses is fully parsed', () => {
+  const events = parseMetaWebhook(wrap({
+    contacts: [contact],
+    messages: [
+      { from: '31612345678', id: 'wamid.A', timestamp: '1764700000', type: 'text', text: { body: 'Hoi' } },
+      { from: '31612345678', id: 'wamid.B', timestamp: '1764700001', type: 'text', text: { body: 'Ja' }, context: { from: '316', id: 'wamid.OUT1' } },
+      { from: '31612345678', id: 'wamid.C', timestamp: '1764700002', type: 'document', document: { id: 'MEDIA1', mime_type: 'application/pdf', filename: 'bon.pdf', caption: 'Mijn bon' } },
+      { from: '31612345678', id: 'wamid.D', timestamp: '1764700003', type: 'reaction', reaction: { message_id: 'wamid.OUT1', emoji: '👍' } },
+      { from: '31612345678', id: 'wamid.E', timestamp: '1764700004', type: 'reaction', reaction: { message_id: 'wamid.OUT1' } },
+    ],
+    statuses: [
+      { id: 'wamid.OUT1', status: 'read', timestamp: '1764700005', recipient_id: '31612345678' },
+      { id: 'wamid.OUT2', status: 'failed', timestamp: '1764700006', recipient_id: '31612345678', errors: [{ code: 131047, title: 'Re-engagement message' }] },
+    ],
+  }))
+  assert.equal(events.length, 7)
+  const [a, b, c, d, e, s1, s2] = events as any[]
+  assert.deepEqual(a, { kind: 'message', message: { id: 'wamid.A', from: 'whatsapp:+31612345678', userId: 'NL.987', profileName: 'Sanne', timestamp: 1764700000, type: 'text', text: 'Hoi', media: null, replyTo: null } })
+  assert.equal(b.message.replyTo, 'wamid.OUT1')
+  assert.deepEqual(c.message.media, { id: 'MEDIA1', mimeType: 'application/pdf', filename: 'bon.pdf' })
+  assert.equal(c.message.text, 'Mijn bon')
+  assert.deepEqual(d, { kind: 'reaction', from: 'whatsapp:+31612345678', targetId: 'wamid.OUT1', emoji: '👍' })
+  assert.equal(e.emoji, null)
+  assert.deepEqual(s1, { kind: 'status', id: 'wamid.OUT1', status: 'read', errorCode: null })
+  assert.deepEqual(s2, { kind: 'status', id: 'wamid.OUT2', status: 'failed', errorCode: '131047' })
+})
+
+test('location, contacts, buttons, stickers and unknown types become readable messages', () => {
+  const events = parseMetaWebhook(wrap({
+    contacts: [contact],
+    messages: [
+      { from: '31612345678', id: 'L', timestamp: '1', type: 'location', location: { latitude: 52.37, longitude: 4.89, name: 'Winkel', address: 'Damrak 1' } },
+      { from: '31612345678', id: 'K', timestamp: '1', type: 'contacts', contacts: [{ name: { formatted_name: 'Piet' }, phones: [{ phone: '+31611111111' }] }] },
+      { from: '31612345678', id: 'B', timestamp: '1', type: 'button', button: { text: 'Ja graag', payload: 'yes' } },
+      { from: '31612345678', id: 'I', timestamp: '1', type: 'interactive', interactive: { type: 'list_reply', list_reply: { id: 'x', title: 'Optie 2' } } },
+      { from: '31612345678', id: 'S', timestamp: '1', type: 'sticker', sticker: { id: 'STK', mime_type: 'image/webp' } },
+      { from: '31612345678', id: 'U', timestamp: '1', type: 'unsupported' },
+    ],
+  })) as any[]
+  assert.match(events[0].message.text, /📍 Winkel, Damrak 1/)
+  assert.match(events[0].message.text, /52\.37,4\.89/)
+  assert.equal(events[1].message.text, '👤 Piet, +31611111111')
+  assert.equal(events[2].message.text, 'Ja graag')
+  assert.equal(events[3].message.text, 'Optie 2')
+  assert.deepEqual(events[4].message.media, { id: 'STK', mimeType: 'image/webp' })
+  assert.equal(events[5].message.text, '⚠️ Niet-ondersteund bericht')
+})
+
+test('a customer without a phone number is keyed by the BSUID', () => {
+  const events = parseMetaWebhook(wrap({
+    contacts: [{ profile: { name: 'Anoniem' }, user_id: 'NL.555' }],
+    messages: [{ from_user_id: 'NL.555', id: 'X', timestamp: '1', type: 'text', text: { body: 'Hoi' } }],
+  })) as any[]
+  assert.equal(events[0].message.from, 'whatsapp:NL.555')
+  assert.equal(events[0].message.profileName, 'Anoniem')
+})
+
+test('a template status update is parsed', () => {
+  const events = parseMetaWebhook(wrap({ event: 'REJECTED', message_template_id: 123, message_template_name: 'heropenen', message_template_language: 'nl', reason: 'INVALID_FORMAT' }, 'message_template_status_update'))
+  assert.deepEqual(events, [{ kind: 'template', templateId: '123', name: 'heropenen', language: 'nl', event: 'REJECTED', reason: 'INVALID_FORMAT' }])
+})
+
+test('rubbish gives no events instead of a crash', () => {
+  assert.deepEqual(parseMetaWebhook(null), [])
+  assert.deepEqual(parseMetaWebhook({ entry: 'x' }), [])
+})
+
+test('payloads address a phone number with to and a BSUID with recipient', () => {
+  assert.deepEqual(textPayload('whatsapp:+31612345678', 'Hoi'), { messaging_product: 'whatsapp', recipient_type: 'individual', to: '+31612345678', type: 'text', text: { body: 'Hoi', preview_url: false } })
+  const toBsuid = textPayload('whatsapp:NL.555', 'Zie https://a.nl', 'wamid.Q') as any
+  assert.equal(toBsuid.recipient, 'NL.555')
+  assert.equal(toBsuid.to, undefined)
+  assert.equal(toBsuid.text.preview_url, true)
+  assert.deepEqual(toBsuid.context, { message_id: 'wamid.Q' })
+})
+
+test('media, template, reaction, read and typing payloads', () => {
+  assert.deepEqual((mediaPayload('whatsapp:+316', 'document', 'M1', { caption: 'Factuur', filename: 'Factuur-1.pdf' }) as any).document, { id: 'M1', caption: 'Factuur', filename: 'Factuur-1.pdf' })
+  assert.deepEqual((mediaPayload('whatsapp:+316', 'audio', 'M2', { caption: 'x' }) as any).audio, { id: 'M2' })
+  assert.deepEqual((templatePayload('whatsapp:+316', 'heropenen', 'nl', ['Sanne']) as any).template, { name: 'heropenen', language: { code: 'nl' }, components: [{ type: 'body', parameters: [{ type: 'text', text: 'Sanne' }] }] })
+  assert.equal((templatePayload('whatsapp:+316', 'x', 'en', []) as any).template.components, undefined)
+  assert.deepEqual((reactionPayload('whatsapp:+316', 'wamid.A', '❤️') as any).reaction, { message_id: 'wamid.A', emoji: '❤️' })
+  assert.deepEqual(readPayload('wamid.A'), { messaging_product: 'whatsapp', status: 'read', message_id: 'wamid.A' })
+  assert.deepEqual(typingPayload('wamid.A'), { messaging_product: 'whatsapp', status: 'read', message_id: 'wamid.A', typing_indicator: { type: 'text' } })
+})
+
+test('a template name becomes a valid Meta name', () => {
+  assert.equal(templateSlug('Gesprek heropenën!'), 'gesprek_heropenen')
+  assert.equal(templateSlug('  '), 'template')
+})
+
+test('a translation must keep exactly the same variables', () => {
+  assert.equal(checkPlaceholders('Hoi {{1}}, je bestelling {{2}}', 'Hi {{1}}, your order {{2}}'), null)
+  assert.match(checkPlaceholders('Hoi {{1}}, je bestelling {{2}}', 'Hi {{1}}, your order') || '', /\{\{2\}\}/)
+  assert.match(checkPlaceholders('Hoi {{1}}', 'Hi {{1}} {{3}}') || '', /\{\{3\}\}/)
+})
+
+test('a template body may not start or end with a variable and numbers them from 1', () => {
+  assert.equal(checkTemplateBody('Hoi {{1}}, we hebben je vraag gezien.'), null)
+  assert.match(checkTemplateBody('{{1}}, we hebben je vraag gezien.') || '', /beginnen/)
+  assert.match(checkTemplateBody('We hebben je vraag gezien {{1}}') || '', /eindigen/)
+  assert.match(checkTemplateBody('Hoi {{2}}, fijn.') || '', /\{\{1\}\}/)
+  assert.match(checkTemplateBody('') || '', /leeg/)
+  assert.match(checkTemplateBody('x'.repeat(1025)) || '', /1024/)
+})
+
+test('the six shop languages are offered', () => {
+  assert.deepEqual(TEMPLATE_LANGUAGES.map(l => l.code), ['nl', 'en', 'de', 'fr', 'es', 'it'])
+})

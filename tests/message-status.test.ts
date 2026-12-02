@@ -45,3 +45,10 @@ test('a WhatsApp error code becomes a reason the owner can act on', () => {
   assert.equal(statusErrorText('99999'), 'foutcode 99999')
   assert.equal(statusErrorText(null), '')
 })
+
+test('Meta error codes get a reason too', () => {
+  assert.match(statusErrorText('131047'), /24-uursvenster/)
+  assert.match(statusErrorText('131026'), /bezorgd/)
+  assert.match(statusErrorText('131049'), /marketing/)
+  assert.match(statusErrorText('130429'), /te veel/)
+})

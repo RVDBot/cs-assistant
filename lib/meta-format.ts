@@ -1,0 +1,222 @@
+// Meta WhatsApp Cloud API: reading webhooks into provider-neutral events and building the
+// JSON the Graph API expects. Without imports, so tests/ can load this file directly.
+
+// --- Webhook signature ---
+
+function toHex(buffer: ArrayBuffer): string {
+  return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** True when X-Hub-Signature-256 is the HMAC-SHA256 of the raw body with the app secret. */
+export async function verifyMetaSignature(rawBody: string, header: string | null, appSecret: string): Promise<boolean> {
+  if (!appSecret || !header?.startsWith('sha256=')) return false
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(appSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const expected = toHex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(rawBody)))
+  const given = header.slice('sha256='.length)
+  if (given.length !== expected.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ given.charCodeAt(i)
+  return diff === 0
+}
+
+// --- Customers ---
+
+/** 'whatsapp:+<digits>' like the Twilio conversations, or 'whatsapp:<BSUID>' without a phone number. */
+export function customerKey(from: string | undefined, userId: string | undefined): string | null {
+  const digits = (from || '').replace(/\D/g, '')
+  if (digits) return `whatsapp:+${digits}`
+  return userId ? `whatsapp:${userId}` : null
+}
+
+// --- Webhook events ---
+
+export interface MetaInbound {
+  id: string
+  from: string
+  userId?: string
+  profileName?: string
+  timestamp: number
+  type: string
+  text: string
+  media: { id: string; mimeType: string; filename?: string } | null
+  replyTo: string | null
+}
+
+export type MetaEvent =
+  | { kind: 'message'; message: MetaInbound }
+  | { kind: 'reaction'; from: string; userId?: string; targetId: string; emoji: string | null }
+  | { kind: 'status'; id: string; status: string; errorCode: string | null }
+  | { kind: 'template'; templateId: string; name: string; language: string; event: string; reason: string | null }
+
+type Json = Record<string, any>
+const MEDIA_TYPES = ['image', 'video', 'audio', 'document', 'sticker']
+
+function textOf(m: Json): string {
+  switch (m.type) {
+    case 'text': return m.text?.body || ''
+    case 'image': case 'video': case 'document': return m[m.type]?.caption || ''
+    case 'audio': case 'sticker': return ''
+    case 'location': {
+      const l = m.location || {}
+      const place = [l.name, l.address].filter(Boolean).join(', ')
+      return `📍 ${place || 'Locatie'}\nhttps://maps.google.com/?q=${l.latitude},${l.longitude}`
+    }
+    case 'contacts':
+      return (m.contacts || []).map((c: Json) =>
+        `👤 ${[c.name?.formatted_name, ...(c.phones || []).map((p: Json) => p.phone)].filter(Boolean).join(', ')}`).join('\n')
+    case 'button': return m.button?.text || ''
+    case 'interactive': {
+      const i = m.interactive || {}
+      return i.button_reply?.title || i.list_reply?.title || i.nfm_reply?.body || ''
+    }
+    case 'system': return m.system?.body || ''
+    default: return '⚠️ Niet-ondersteund bericht'
+  }
+}
+
+/** Every message, reaction, status and template update in one webhook POST (Meta batches them). */
+export function parseMetaWebhook(body: unknown): MetaEvent[] {
+  const events: MetaEvent[] = []
+  const entries = (body as Json)?.entry
+  if (!Array.isArray(entries)) return events
+  for (const entry of entries) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      const value: Json = change?.value || {}
+      if (change?.field === 'message_template_status_update') {
+        events.push({
+          kind: 'template', templateId: String(value.message_template_id ?? ''), name: value.message_template_name || '',
+          language: value.message_template_language || '', event: value.event || '', reason: value.reason ?? null,
+        })
+        continue
+      }
+      if (change?.field !== 'messages') continue
+      const contacts: Json[] = Array.isArray(value.contacts) ? value.contacts : []
+      for (const m of Array.isArray(value.messages) ? value.messages : []) {
+        const contact = contacts.find(c => (m.from && c.wa_id === m.from) || (m.from_user_id && c.user_id === m.from_user_id)) || contacts[0]
+        const userId: string | undefined = m.from_user_id || contact?.user_id || undefined
+        const from = customerKey(m.from, userId)
+        if (!from || !m.id) continue
+        if (m.type === 'reaction') {
+          events.push({ kind: 'reaction', from, targetId: m.reaction?.message_id || '', emoji: m.reaction?.emoji || null })
+          continue
+        }
+        const media = MEDIA_TYPES.includes(m.type) && m[m.type]?.id
+          ? { id: m[m.type].id, mimeType: m[m.type].mime_type || 'application/octet-stream', ...(m[m.type].filename ? { filename: m[m.type].filename } : {}) }
+          : null
+        events.push({
+          kind: 'message',
+          message: {
+            id: m.id, from, ...(userId ? { userId } : {}), ...(contact?.profile?.name ? { profileName: contact.profile.name } : {}),
+            timestamp: Number(m.timestamp) || 0, type: m.type || 'unknown', text: textOf(m), media, replyTo: m.context?.id || null,
+          },
+        })
+      }
+      for (const s of Array.isArray(value.statuses) ? value.statuses : []) {
+        if (!s?.id || !s.status) continue
+        const code = s.errors?.[0]?.code
+        events.push({ kind: 'status', id: s.id, status: s.status, errorCode: code !== undefined && code !== null ? String(code) : null })
+      }
+    }
+  }
+  return events
+}
+
+// --- Payloads for POST /<PHONE_NUMBER_ID>/messages ---
+
+function recipient(to: string): Json {
+  if (to.startsWith('whatsapp:+')) return { to: to.slice('whatsapp:'.length) }
+  if (to.startsWith('whatsapp:')) return { recipient: to.slice('whatsapp:'.length) }
+  return { to }
+}
+
+const base = (to: string): Json => ({ messaging_product: 'whatsapp', recipient_type: 'individual', ...recipient(to) })
+
+export function textPayload(to: string, body: string, replyTo?: string | null): Json {
+  return { ...base(to), type: 'text', text: { body, preview_url: /https?:\/\//.test(body) }, ...(replyTo ? { context: { message_id: replyTo } } : {}) }
+}
+
+export type MetaMediaKind = 'image' | 'video' | 'audio' | 'document'
+
+export function mediaPayload(to: string, kind: MetaMediaKind, mediaId: string, opts: { caption?: string; filename?: string; replyTo?: string | null } = {}): Json {
+  return {
+    ...base(to), type: kind,
+    [kind]: { id: mediaId, ...(opts.caption && kind !== 'audio' ? { caption: opts.caption } : {}), ...(opts.filename && kind === 'document' ? { filename: opts.filename } : {}) },
+    ...(opts.replyTo ? { context: { message_id: opts.replyTo } } : {}),
+  }
+}
+
+export function templatePayload(to: string, name: string, language: string, params: string[]): Json {
+  return {
+    ...base(to), type: 'template',
+    template: { name, language: { code: language }, ...(params.length ? { components: [{ type: 'body', parameters: params.map(text => ({ type: 'text', text })) }] } : {}) },
+  }
+}
+
+/** An empty emoji removes the reaction. */
+export function reactionPayload(to: string, messageId: string, emoji: string): Json {
+  return { ...base(to), type: 'reaction', reaction: { message_id: messageId, emoji } }
+}
+
+export function readPayload(messageId: string): Json {
+  return { messaging_product: 'whatsapp', status: 'read', message_id: messageId }
+}
+
+export function typingPayload(messageId: string): Json {
+  return { ...readPayload(messageId), typing_indicator: { type: 'text' } }
+}
+
+/** Which Meta media kind a file is sent as. */
+export function mediaKindFor(contentType: string): MetaMediaKind {
+  if (contentType.startsWith('image/')) return 'image'
+  if (contentType.startsWith('video/')) return 'video'
+  if (contentType.startsWith('audio/')) return 'audio'
+  return 'document'
+}
+
+// --- Templates ---
+
+export const TEMPLATE_LANGUAGES = [
+  { code: 'nl', label: 'Nederlands' },
+  { code: 'en', label: 'Engels' },
+  { code: 'de', label: 'Duits' },
+  { code: 'fr', label: 'Frans' },
+  { code: 'es', label: 'Spaans' },
+  { code: 'it', label: 'Italiaans' },
+]
+
+/** Meta template names: lowercase letters, digits and underscores. */
+export function templateSlug(name: string): string {
+  const slug = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 512)
+  return slug || 'template'
+}
+
+function placeholders(text: string): string[] {
+  return (text.match(/\{\{\d+\}\}/g) || []).sort()
+}
+
+/** A translation must carry exactly the same {{n}} variables as the source. */
+export function checkPlaceholders(source: string, translated: string): string | null {
+  const a = placeholders(source)
+  const b = placeholders(translated)
+  const missing = a.filter(p => !b.includes(p))
+  const extra = b.filter(p => !a.includes(p))
+  if (missing.length) return `Variabele ${missing.join(', ')} ontbreekt in de vertaling`
+  if (extra.length) return `Variabele ${extra.join(', ')} staat niet in de brontekst`
+  if (a.length !== b.length) return 'De vertaling gebruikt een variabele een ander aantal keer'
+  return null
+}
+
+/** Meta's rules for a template body: not empty, at most 1024 characters, variables {{1}}…{{n}}, not at the edges. */
+export function checkTemplateBody(text: string): string | null {
+  const t = text.trim()
+  if (!t) return 'De tekst is leeg'
+  if (t.length > 1024) return 'De tekst mag hoogstens 1024 tekens hebben'
+  if (/^\{\{\d+\}\}/.test(t)) return 'De tekst mag niet met een variabele beginnen'
+  if (/\{\{\d+\}\}$/.test(t)) return 'De tekst mag niet met een variabele eindigen'
+  const numbers = [...new Set((t.match(/\{\{(\d+)\}\}/g) || []).map(p => Number(p.slice(2, -2))))].sort((x, y) => x - y)
+  for (let i = 0; i < numbers.length; i++) {
+    if (numbers[i] !== i + 1) return `Nummer de variabelen vanaf {{1}} zonder gaten (gebruik {{${i + 1}}})`
+  }
+  return null
+}

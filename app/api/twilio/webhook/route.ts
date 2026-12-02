@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { log } from '@/lib/logger'
 import { validateTwilioSignature } from '@/lib/security'
-import { alertDue } from '@/lib/twilio-guard'
+import { alertDue, unusualInbound, paramsSnapshot } from '@/lib/twilio-guard'
 import { twilioSignedUrls } from '@/lib/twilio-webhook'
-import { processInboundMessage } from '@/lib/inbound-whatsapp'
+import { processInboundMessage, twilioToInbound, applyReaction } from '@/lib/inbound-whatsapp'
 import { sendPushToAllDevices } from '@/lib/push'
 
 let lastRefusedAlertAt: number | null = null
@@ -41,9 +41,19 @@ export async function POST(req: NextRequest) {
     return new NextResponse('Forbidden', { status: 403 })
   }
 
-  const result = await processInboundMessage(params)
-  if (result === 'invalid') {
+  // Requests the app can't place yet (unknown types): keep their full shape in the log
+  if (unusualInbound(params)) {
+    log('info', 'twilio', `Ongewoon WhatsApp-verzoek${params.MessageType ? ` (${params.MessageType})` : ''}`, paramsSnapshot(params))
+  }
+
+  const event = twilioToInbound(params)
+  if (event.kind === 'invalid') {
     return new NextResponse('Bad Request', { status: 400 })
+  }
+  if (event.kind === 'reaction') {
+    applyReaction(event.targetId, event.emoji)
+  } else {
+    await processInboundMessage(event.message)
   }
   return new NextResponse(TWIML_EMPTY, { headers: { 'Content-Type': 'text/xml' } })
 }

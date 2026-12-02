@@ -208,6 +208,11 @@ function initSchema(db: Database.Database) {
   // Delivery status details from Twilio: when the status last changed, and why it failed
   try { db.exec(`ALTER TABLE messages ADD COLUMN status_at TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN status_error TEXT`) } catch {}
+  // WhatsApp via Meta: the message a reply refers to, the customer's business-scoped id,
+  // and the last customer message marked as read
+  try { db.exec(`ALTER TABLE messages ADD COLUMN reply_to TEXT`) } catch {}
+  try { db.exec(`ALTER TABLE conversations ADD COLUMN wa_user_id TEXT`) } catch {}
+  try { db.exec(`ALTER TABLE conversations ADD COLUMN wa_read_message_id TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_account_id INTEGER`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_html TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN email_cc TEXT`) } catch {}

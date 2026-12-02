@@ -2,26 +2,87 @@ import { shouldDetectLanguage } from './language'
 import { getDb } from './db'
 import { detectLanguage, translateToDutch } from './claude'
 import { log } from './logger'
-import { downloadAndStoreMedia } from './media'
+import { storeMedia, downloadTwilioMedia } from './media'
 import { sendPushToAllDevices } from './push'
-import { unusualInbound, paramsSnapshot } from './twilio-guard'
 
-export type InboundResult = 'stored' | 'duplicate' | 'reaction' | 'empty' | 'invalid'
+export type InboundResult = 'stored' | 'duplicate' | 'empty' | 'invalid'
+
+export interface InboundMedia {
+  contentType: string
+  filename?: string
+  download: () => Promise<Buffer>
+}
+
+/** One incoming WhatsApp message, whatever the provider (Twilio or Meta). */
+export interface InboundMessage {
+  /** Conversation key: 'whatsapp:+<digits>', or 'whatsapp:<BSUID>' without a phone number */
+  from: string
+  /** Meta's business-scoped user id, when known */
+  userId?: string
+  profileName?: string
+  body: string
+  /** The provider's message id (Twilio SM…, Meta wamid…), stored in messages.twilio_sid */
+  messageId: string
+  media: InboundMedia[]
+  /** The provider id of the message this one replies to */
+  replyTo?: string | null
+  /** The real send time (SQLite format) for a message processed later; otherwise now */
+  sentAt?: string
+}
+
+/** Twilio's webhook fields as a neutral message, or a reaction, or invalid. */
+export function twilioToInbound(params: Record<string, string>):
+  | { kind: 'message'; message: InboundMessage }
+  | { kind: 'reaction'; targetId: string; emoji: string | null }
+  | { kind: 'invalid' } {
+  if (!params.From) return { kind: 'invalid' }
+  if (params.ReactionEmoji && params.ReactionMessageSid) {
+    if (params.ReactionEmoji.length > 20) return { kind: 'invalid' }
+    return { kind: 'reaction', targetId: params.ReactionMessageSid, emoji: params.ReactionEmoji }
+  }
+  const media: InboundMedia[] = []
+  const numMedia = parseInt(params.NumMedia || '0', 10)
+  for (let i = 0; i < numMedia; i++) {
+    const url = params[`MediaUrl${i}`]
+    if (url) media.push({ contentType: params[`MediaContentType${i}`] || 'application/octet-stream', download: () => downloadTwilioMedia(url) })
+  }
+  return {
+    kind: 'message',
+    message: {
+      from: params.From,
+      ...(params.ProfileName ? { profileName: params.ProfileName } : {}),
+      body: params.Body || '',
+      messageId: params.MessageSid || '',
+      media,
+      replyTo: params.OriginalRepliedMessageSid || null,
+    },
+  }
+}
 
 /**
- * Processes one incoming WhatsApp message, given the fields Twilio posts to the webhook.
- * Used by the webhook and by "Gemiste berichten ophalen". A recovered message passes its
- * real send time (sentAt, SQLite format) and no push goes out for it.
+ * A customer reacted to a message (or took the reaction back: emoji null). WhatsApp allows one
+ * reaction per person per message, so it replaces what was there. False when the message is unknown.
  */
-export async function processInboundMessage(
-  params: Record<string, string>,
-  { sentAt, notify = true }: { sentAt?: string; notify?: boolean } = {},
-): Promise<InboundResult> {
-  const from: string = params.From || ''
-  const messageBody: string = params.Body || ''
-  const messageSid: string = params.MessageSid || ''
-  const reactionEmoji: string = params.ReactionEmoji || ''
-  const reactionMessageSid: string = params.ReactionMessageSid || ''
+export function applyReaction(targetId: string, emoji: string | null): boolean {
+  if (!targetId) return false
+  const db = getDb()
+  const msg = db.prepare('SELECT id, conversation_id FROM messages WHERE twilio_sid = ?').get(targetId) as
+    { id: number; conversation_id: number } | undefined
+  if (!msg) return false
+  db.prepare('UPDATE messages SET reactions = ? WHERE id = ?').run(JSON.stringify(emoji ? [emoji] : []), msg.id)
+  log('info', 'bericht', emoji ? `Reactie ontvangen: ${emoji}` : 'Reactie ingetrokken', { target: targetId }, msg.conversation_id)
+  return true
+}
+
+/**
+ * Processes one incoming WhatsApp message: conversation, translation, media, push.
+ * Used by both webhooks and by "Gemiste berichten ophalen" (sentAt set, notify false).
+ */
+export async function processInboundMessage(msg: InboundMessage, { notify = true }: { notify?: boolean } = {}): Promise<InboundResult> {
+  const from = msg.from
+  const messageBody = msg.body
+  const messageSid = msg.messageId
+  const sentAt = msg.sentAt
 
   if (!from) {
     return 'invalid'
@@ -29,50 +90,19 @@ export async function processInboundMessage(
 
   const db = getDb()
 
-  // Requests the app can't place yet (reactions, unknown types): keep their full shape in the log
-  if (unusualInbound(params)) {
-    log('info', 'twilio', `Ongewoon WhatsApp-verzoek${params.MessageType ? ` (${params.MessageType})` : ''}`, paramsSnapshot(params))
-  }
-
-  // Handle incoming reaction
-  if (reactionEmoji && reactionMessageSid) {
-    // L2 fix: validate reaction is bounded
-    if (reactionEmoji.length > 20) {
-      return 'invalid'
-    }
-
-    const msg = db.prepare('SELECT id, reactions FROM messages WHERE twilio_sid = ?').get(reactionMessageSid) as
-      { id: number; reactions: string } | undefined
-
-    if (msg) {
-      const existing: string[] = JSON.parse(msg.reactions || '[]')
-      if (!existing.includes(reactionEmoji)) {
-        existing.push(reactionEmoji)
-        db.prepare('UPDATE messages SET reactions = ? WHERE id = ?').run(JSON.stringify(existing), msg.id)
-        log('info', 'bericht', `Reactie ontvangen: ${reactionEmoji}`, { from, reactionMessageSid })
-      }
-    }
-    return 'reaction'
-  }
-
   // Already stored (a webhook retry, or recovered before): never twice
   if (messageSid && db.prepare('SELECT 1 FROM messages WHERE twilio_sid = ?').get(messageSid)) {
     return 'duplicate'
   }
 
-  // Collect and download media attachments from Twilio
-  const numMedia = parseInt(params.NumMedia || '0', 10)
-  const mediaItems: Array<{ id: string; contentType: string }> = []
-  for (let i = 0; i < numMedia; i++) {
-    const url = params[`MediaUrl${i}`]
-    const contentType = params[`MediaContentType${i}`] || 'application/octet-stream'
-    if (url) {
-      try {
-        const id = await downloadAndStoreMedia(url, contentType)
-        mediaItems.push({ id, contentType })
-      } catch (e) {
-        log('error', 'media', `Media downloaden mislukt: ${url}`, { error: e instanceof Error ? e.message : String(e) })
-      }
+  // Download and store the attachments
+  const mediaItems: Array<{ id: string; contentType: string; name?: string }> = []
+  for (const m of msg.media) {
+    try {
+      const id = storeMedia(await m.download(), m.contentType)
+      mediaItems.push({ id, contentType: m.contentType, ...(m.filename ? { name: m.filename } : {}) })
+    } catch (e) {
+      log('error', 'media', 'Media downloaden mislukt', { error: e instanceof Error ? e.message : String(e), messageId: messageSid })
     }
   }
 
@@ -122,6 +152,7 @@ export async function processInboundMessage(
   const conv = db.prepare('SELECT id, detected_language, language_manual FROM conversations WHERE customer_phone = ?').get(from) as {
     id: number; detected_language: string; language_manual: number
   }
+  if (msg.userId) db.prepare('UPDATE conversations SET wa_user_id = ? WHERE id = ?').run(msg.userId, conv.id)
 
   let language = conv.detected_language || 'en'
   let dutchContent = content
@@ -167,9 +198,9 @@ export async function processInboundMessage(
   const mediaJson = mediaItems.length > 0 ? JSON.stringify(mediaItems) : null
 
   db.prepare(`
-    INSERT INTO messages (conversation_id, direction, content, content_dutch, language, twilio_sid, status, media_url, sent_at)
-    VALUES (?, 'inbound', ?, ?, ?, ?, 'received', ?, COALESCE(?, CURRENT_TIMESTAMP))
-  `).run(conv.id, content, dutchContent, language, messageSid, mediaJson, sentAt ?? null)
+    INSERT INTO messages (conversation_id, direction, content, content_dutch, language, twilio_sid, status, media_url, sent_at, reply_to)
+    VALUES (?, 'inbound', ?, ?, ?, ?, 'received', ?, COALESCE(?, CURRENT_TIMESTAMP), ?)
+  `).run(conv.id, content, dutchContent, language, messageSid, mediaJson, sentAt ?? null, msg.replyTo || null)
 
   if (notify) {
     try {

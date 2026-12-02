@@ -41,10 +41,13 @@ export function readMediaFile(id: string): Buffer | null {
  * Returns the unique file ID.
  */
 export async function downloadAndStoreMedia(twilioUrl: string, contentType: string): Promise<string> {
+  return storeMedia(await downloadTwilioMedia(twilioUrl), contentType)
+}
+
+/** Downloads a media file from Twilio (with the account credentials, so only from api.twilio.com). */
+export async function downloadTwilioMedia(twilioUrl: string): Promise<Buffer> {
   // The request carries the Twilio credentials: never send them anywhere but Twilio
   if (!isTwilioMediaUrl(twilioUrl)) throw new Error('Geen Twilio-media-URL')
-
-  ensureMediaDir()
 
   const { accountSid, authToken } = getTwilioCredentials()
 
@@ -59,7 +62,7 @@ export async function downloadAndStoreMedia(twilioUrl: string, contentType: stri
     throw new Error(`Download failed: ${res.status} ${res.statusText}`)
   }
 
-  return storeMedia(Buffer.from(await res.arrayBuffer()), contentType)
+  return Buffer.from(await res.arrayBuffer())
 }
 
 /** Stores a file in the media folder and returns its new id. */

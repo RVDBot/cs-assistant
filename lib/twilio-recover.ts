@@ -1,7 +1,7 @@
 import { getDb } from './db'
 import { log } from './logger'
 import { getTwilioClient } from './twilio'
-import { processInboundMessage } from './inbound-whatsapp'
+import { processInboundMessage, twilioToInbound } from './inbound-whatsapp'
 import { RECOVER_WINDOW_MS, isRecoverable, sqliteTimestamp, webhookParamsFrom, type TwilioApiMessage } from './twilio-recover-map'
 
 /**
@@ -31,7 +31,9 @@ export async function recoverMissedInbound(
     const media = Number(m.numMedia) > 0
       ? (await client.messages(m.sid).media.list()).map(item => ({ contentType: item.contentType, uri: item.uri }))
       : []
-    const result = await processInboundMessage(webhookParamsFrom(m, media), { sentAt: sqliteTimestamp(m.dateSent!), notify: false })
+    const event = twilioToInbound(webhookParamsFrom(m, media))
+    if (event.kind !== 'message') continue
+    const result = await processInboundMessage({ ...event.message, sentAt: sqliteTimestamp(m.dateSent!) }, { notify: false })
     if (result === 'stored') stored++
   }
 

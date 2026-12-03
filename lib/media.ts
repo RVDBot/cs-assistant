@@ -2,7 +2,7 @@ import path from 'path'
 import fs from 'fs'
 import { getDb } from './db'
 import { isTwilioMediaUrl } from './twilio-guard'
-import { isSafeMediaId } from './file-types'
+import { isSafeMediaId, safeServeType, type StoredMedia } from './file-types'
 
 const MEDIA_DIR = path.join(
   path.dirname(process.env.DATABASE_PATH || path.join(process.cwd(), 'data', 'cs-assistant.db')),
@@ -140,4 +140,15 @@ function extensionFromContentType(ct: string): string {
     'application/pdf': '.pdf',
   }
   return map[ct] || ''
+}
+
+/** Stored attachments (photos, invoice pdf) as mail attachments; null when a file is missing. */
+export function emailAttachments(media: StoredMedia[]): { filename: string; content: Buffer; contentType: string }[] | null {
+  const out = []
+  for (const m of media) {
+    const file = readMediaFile(m.id)
+    if (!file) return null
+    out.push({ filename: m.name || m.id, content: file, contentType: safeServeType(m.contentType) })
+  }
+  return out
 }

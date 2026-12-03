@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { Sparkles, Send, Copy, Loader2, Languages, X, ChevronDown } from 'lucide-react'
+import { Sparkles, Send, Copy, Loader2, Languages, X, ChevronDown, FileText } from 'lucide-react'
 import { getLanguageName, LANGUAGE_NAMES } from '@/lib/utils'
 
 interface Conversation {
@@ -41,15 +41,23 @@ function emptyState(): ConvState {
   }
 }
 
+interface StoredMedia {
+  id: string
+  contentType: string
+  name: string
+}
+
 interface Props {
   conversation: Conversation | null
+  /** Files attached in the reply box (the invoice pdf): the AI mentions them and they go along */
+  attachedMedia?: StoredMedia[]
   onMessageSent?: () => void
   onClose?: () => void
   sendChannel?: 'whatsapp' | 'email'
   onLanguageChange?: (lang: string) => void
 }
 
-export default function AIPanel({ conversation, onMessageSent, onClose, sendChannel, onLanguageChange }: Props) {
+export default function AIPanel({ conversation, attachedMedia = [], onMessageSent, onClose, sendChannel, onLanguageChange }: Props) {
   // Per-conversation state cache: keeps answer/state when switching away and back
   const cache = useRef<Record<number, ConvState>>({})
   const convId = conversation?.id ?? null
@@ -113,7 +121,7 @@ export default function AIPanel({ conversation, onMessageSent, onClose, sendChan
       const res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversation_id: forConvId, pre_context: state.preContext }),
+        body: JSON.stringify({ conversation_id: forConvId, pre_context: state.preContext, attachments: attachedMedia.map(m => m.name) }),
       })
       const data = await res.json()
       // Discard if user switched to a different conversation while this was in flight
@@ -141,7 +149,7 @@ export default function AIPanel({ conversation, onMessageSent, onClose, sendChan
         cache.current[forConvId] = { ...cache.current[forConvId], generating: false }
       }
     }
-  }, [conversation, state.preContext])
+  }, [conversation, state.preContext, attachedMedia])
 
   const improve = useCallback(async () => {
     if (!conversation || !state.answer || !state.improveInput.trim()) return
@@ -201,6 +209,7 @@ export default function AIPanel({ conversation, onMessageSent, onClose, sendChan
           answer_dutch: state.answer.dutch,
           answer_customer_lang: state.answer.customerLang,
           channel: sendChannel,
+          ...(attachedMedia.length ? { media: attachedMedia } : {}),
         }),
       })
       const data = await res.json()
@@ -216,7 +225,7 @@ export default function AIPanel({ conversation, onMessageSent, onClose, sendChan
     } finally {
       setSending(false)
     }
-  }, [conversation, state.answer, onMessageSent, sendChannel])
+  }, [conversation, state.answer, onMessageSent, sendChannel, attachedMedia])
 
   async function copyToClipboard(text: string) {
     await navigator.clipboard.writeText(text)
@@ -399,6 +408,19 @@ export default function AIPanel({ conversation, onMessageSent, onClose, sendChan
                 </button>
               </div>
             </div>
+
+            {/* Attachments from the reply box go along with this answer */}
+            {attachedMedia.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {attachedMedia.map(m => (
+                  <span key={m.id} className="inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-border bg-surface-2 text-[11px] text-text-secondary max-w-full">
+                    <FileText className="w-3.5 h-3.5 text-text-tertiary shrink-0" />
+                    <span className="truncate">{m.name}</span>
+                    <span className="text-text-tertiary shrink-0">gaat mee</span>
+                  </span>
+                ))}
+              </div>
+            )}
 
             {/* Send button */}
             <button

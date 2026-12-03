@@ -4,13 +4,18 @@ import { sendWhatsAppText, providerName, providerLogCategory } from '@/lib/whats
 import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 import { log } from '@/lib/logger'
+import { emailAttachments } from '@/lib/media'
+import { validStoredMedia } from '@/lib/file-types'
 
 export async function POST(req: NextRequest) {
-  const { conversation_id, answer_dutch, answer_customer_lang, channel } = await req.json()
+  const { conversation_id, answer_dutch, answer_customer_lang, channel, media: rawMedia } = await req.json()
 
   if (!conversation_id || !answer_customer_lang) {
     return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
   }
+  // Attachments from the reply box (the invoice pdf) go along with the AI answer
+  const media = validStoredMedia(rawMedia)
+  if (!media) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })
 
   const db = getDb()
   const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(conversation_id) as {
@@ -37,9 +42,11 @@ export async function POST(req: NextRequest) {
       : 'Reactie van SpeedRope Shop'
     const inReplyTo = lastEmail?.email_message_id || undefined
     const account = getAccountForConversation(conversation_id)
+    const attachments = emailAttachments(media)
+    if (!attachments) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })
 
     try {
-      const result = await sendEmail(conv.customer_email, emailSubject, answer_customer_lang, inReplyTo, account?.id)
+      const result = await sendEmail(conv.customer_email, emailSubject, answer_customer_lang, inReplyTo, account?.id, attachments)
       emailMessageId = result.messageId
       emailAccountId = result.accountId
       log('info', 'bericht', 'AI-antwoord verstuurd via email', { to: conv.customer_email, account: account?.name }, conversation_id)
@@ -49,8 +56,8 @@ export async function POST(req: NextRequest) {
     }
   } else if (conv.customer_phone) {
     try {
-      twilioSid = await sendWhatsAppText(conv.customer_phone, answer_customer_lang)
-      log('info', providerLogCategory(), `Bericht verstuurd via ${providerName()}`, { sid: twilioSid, to: conv.customer_phone }, conversation_id)
+      twilioSid = await sendWhatsAppText(conv.customer_phone, answer_customer_lang, { media })
+      log('info', providerLogCategory(), `Bericht verstuurd via ${providerName()}`, { sid: twilioSid, to: conv.customer_phone, media: media.length || undefined }, conversation_id)
     } catch (e) {
       console.error('WhatsApp send error:', e)
       log('error', providerLogCategory(), `Versturen via ${providerName()} mislukt`, { error: String(e), to: conv.customer_phone }, conversation_id)
@@ -61,8 +68,8 @@ export async function POST(req: NextRequest) {
 
   // Save outbound message
   db.prepare(`
-    INSERT INTO messages (conversation_id, direction, content, content_customer_lang, language, twilio_sid, status, channel, email_subject, email_message_id, email_account_id)
-    VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (conversation_id, direction, content, content_customer_lang, language, twilio_sid, status, channel, email_subject, email_message_id, email_account_id, media_url)
+    VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     conversation_id,
     answer_dutch || answer_customer_lang,
@@ -73,7 +80,8 @@ export async function POST(req: NextRequest) {
     sendChannel,
     emailSubject,
     emailMessageId,
-    emailAccountId
+    emailAccountId,
+    media.length ? JSON.stringify(media) : null,
   )
 
   db.prepare(`

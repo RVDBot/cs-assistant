@@ -4,8 +4,8 @@ import { sendWhatsAppText, providerName, providerLogCategory } from '@/lib/whats
 import { errorCodeFrom } from '@/lib/message-status'
 import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { log } from '@/lib/logger'
-import { readMediaFile } from '@/lib/media'
-import { isSafeMediaId, safeServeType } from '@/lib/file-types'
+import { emailAttachments } from '@/lib/media'
+import { isSafeMediaId } from '@/lib/file-types'
 import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 
 export async function POST(req: NextRequest) {
@@ -54,12 +54,8 @@ export async function POST(req: NextRequest) {
     const account = getAccountForConversation(conversation_id)
 
     // Every attachment (photos, invoice pdf) goes along as a mail attachment
-    const attachments = []
-    for (const m of media || []) {
-      const file = readMediaFile(m.id)
-      if (!file) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })
-      attachments.push({ filename: m.name || m.id, content: file, contentType: safeServeType(m.contentType) })
-    }
+    const attachments = emailAttachments(media || [])
+    if (!attachments) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })
 
     try {
       const result = await sendEmail(conv.customer_email, emailSubject, content, inReplyTo, account?.id, attachments)

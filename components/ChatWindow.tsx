@@ -73,10 +73,21 @@ function EmailCc({ cc }: { cc: Array<{ address: string; name: string }> }) {
   )
 }
 
+export interface StoredMedia {
+  id: string
+  contentType: string
+  name: string
+}
+
+const NO_MEDIA: StoredMedia[] = []
+
 interface Props {
   conversationId: number | null
   onConversationLoad?: (conv: Conversation) => void
   onMessageSent?: () => void
+  /** Stored attachments (the invoice pdf) for this conversation; kept by the page so the AI panel sends them too */
+  attachedMedia?: StoredMedia[]
+  onAttachedMediaChange?: (update: (prev: StoredMedia[]) => StoredMedia[]) => void
   onChannelChange?: (channel: 'whatsapp' | 'email') => void
   onBack?: () => void
   onOpenSettings?: () => void
@@ -88,7 +99,7 @@ interface Props {
   onOpenAI?: () => void
 }
 
-export default function ChatWindow({ conversationId, onConversationLoad, onMessageSent, onChannelChange, onBack, onOpenSettings, onOpenContext, onOpenKnowledge, onArchived, onOpenAI }: Props) {
+export default function ChatWindow({ conversationId, onConversationLoad, onMessageSent, attachedMedia = NO_MEDIA, onAttachedMediaChange, onChannelChange, onBack, onOpenSettings, onOpenContext, onOpenKnowledge, onArchived, onOpenAI }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [loading, setLoading] = useState(false)
@@ -120,7 +131,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [lightbox, setLightbox] = useState<{ src: string; filename: string } | null>(null)
   const [attachedFiles, setAttachedFiles] = useState<File[]>([])
   // Attachments already stored on the server (the invoice pdf), sent along as media
-  const [attachedMedia, setAttachedMedia] = useState<Array<{ id: string; contentType: string; name: string }>>([])
+  const setAttachedMedia = (update: StoredMedia[] | ((prev: StoredMedia[]) => StoredMedia[])) =>
+    onAttachedMediaChange?.(typeof update === 'function' ? update : () => update)
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -251,8 +263,6 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     setShowMerge(false)
     setSelectedTemplate(null)
     setTemplateVars({})
-    // An invoice belongs to this customer: never carry it into another conversation
-    setAttachedMedia([])
     setReplyTo(null)
     setReactPickerFor(null)
     load()

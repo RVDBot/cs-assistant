@@ -9,7 +9,7 @@ import { recordDraft } from '@/lib/learning'
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
 export async function POST(req: NextRequest) {
-  const { conversation_id, pre_context } = await req.json()
+  const { conversation_id, pre_context, attachments } = await req.json()
 
   if (!conversation_id) {
     return NextResponse.json({ error: 'Missing conversation_id' }, { status: 400 })
@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
       conversationId: conv.id,
       preContext: pre_context || '',
       images,
+      // Files the team attached in the reply box (the invoice): the answer says they are attached
+      attachments: Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : [],
     })
     recordDraft(conv.id, result.dutch)
     return NextResponse.json(result)

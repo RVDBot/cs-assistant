@@ -69,3 +69,16 @@ export function shouldGreet(messages: TimedMessage[], now: Date, channel: 'whats
   const reference = firstInboundAfter?.sentAt ?? now
   return reference.getTime() - lastOutbound.sentAt.getTime() >= GREETING_GAP_HOURS * 60 * 60 * 1000
 }
+
+/**
+ * Prompt rule for files the team sends along with the AI answer (the invoice pdf), so the
+ * answer mentions them instead of promising to send them later. Empty without files.
+ */
+export function attachmentsRule(names: string[]): string {
+  const clean = names
+    .slice(0, 5)
+    .map(n => n.replace(/[\r\n"]+/g, ' ').trim().slice(0, 100))
+    .filter(Boolean)
+  if (!clean.length) return ''
+  return `- The team sends ${clean.length === 1 ? 'this file' : 'these files'} along with your answer, attached to the same message: ${clean.map(n => `"${n}"`).join(', ')}. Mention briefly and naturally that it is attached (e.g. "the invoice is attached"). Never say you cannot send files and never promise to send it later.\n`
+}

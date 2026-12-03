@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { getDb } from './db'
 import { getKnowledgeContext } from './knowledge'
 import { getClient, resolveModel, requestParams, webTools, getWebsiteDomain, type Effort } from './models'
-import { formatNow, formatTimestamp, dayPart, shouldGreet, type DayPart } from './conversation-context'
+import { formatNow, formatTimestamp, dayPart, shouldGreet, attachmentsRule, type DayPart } from './conversation-context'
 import { cleanShipAddress, labelText, productFromTitle, type ShipAddress } from './shipping'
 
 export function logTokens(conversationId: number | null | undefined, callType: string, usage: { input_tokens: number; output_tokens: number }) {
@@ -256,6 +256,8 @@ export async function generateAnswer(params: {
   conversationId?: number
   preContext?: string
   images?: ImageAttachment[]
+  /** File names the team sends along with this answer (e.g. the invoice pdf) */
+  attachments?: string[]
 }): Promise<{ dutch: string; customerLang: string }> {
   const now = new Date()
   const greet = shouldGreet(params.transcript, now, params.channel)
@@ -278,7 +280,7 @@ ${transcriptLines(params.transcript)}
 ## Instructions for this reply
 - Reply to the customer's most recent message(s); earlier messages are context.
 - ${greetingRule}
-${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}`
+${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}`
 
   const userContent: Anthropic.ContentBlockParam[] = [
     ...(params.images || []).map((img): Anthropic.ImageBlockParam => ({

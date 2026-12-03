@@ -3,7 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { useSwipeDismiss } from '@/components/useSwipeDismiss'
 import ConversationList from '@/components/ConversationList'
-import ChatWindow from '@/components/ChatWindow'
+import ChatWindow, { type StoredMedia } from '@/components/ChatWindow'
 import AIPanel from '@/components/AIPanel'
 import Settings from '@/components/Settings'
 import ContextManager from '@/components/ContextManager'
@@ -19,6 +19,8 @@ interface Conversation {
   unread_count: number
 }
 
+const NO_MEDIA: StoredMedia[] = []
+
 export default function Home() {
   const [selectedConvId, setSelectedConvId] = useState<number | null>(null)
   const [conversation, setConversation] = useState<Conversation | null>(null)
@@ -29,6 +31,14 @@ export default function Home() {
   const [showLogs, setShowLogs] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [sendChannel, setSendChannel] = useState<'whatsapp' | 'email'>('whatsapp')
+  // Stored attachments (the invoice pdf) from the reply box, for one conversation: both the
+  // reply box and the AI panel send them. Kept here because the chat window remounts after sending
+  const [attached, setAttached] = useState<{ convId: number; media: StoredMedia[] } | null>(null)
+  const attachedMedia = attached && attached.convId === selectedConvId ? attached.media : NO_MEDIA
+  const updateAttachedMedia = useCallback((update: (prev: StoredMedia[]) => StoredMedia[]) => {
+    if (selectedConvId === null) return
+    setAttached(prev => ({ convId: selectedConvId, media: update(prev?.convId === selectedConvId ? prev.media : []) }))
+  }, [selectedConvId])
 
   // Mobile navigation: 'list' or 'chat'
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
@@ -110,6 +120,8 @@ export default function Home() {
           conversationId={selectedConvId}
           onConversationLoad={handleConversationLoad}
           onMessageSent={handleMessageSent}
+          attachedMedia={attachedMedia}
+          onAttachedMediaChange={updateAttachedMedia}
           onChannelChange={setSendChannel}
           onBack={handleBack}
           onOpenSettings={() => setShowSettings(true)}
@@ -140,7 +152,13 @@ export default function Home() {
           <div className="flex-1 min-h-0 overflow-y-auto flex flex-col md:contents">
             <AIPanel
               conversation={conversation}
-              onMessageSent={() => { handleMessageSent(); setShowMobileAI(false) }}
+              attachedMedia={attachedMedia}
+              onMessageSent={() => {
+                // The attachments went along with the AI answer
+                setAttached(prev => (prev && prev.convId === selectedConvId ? null : prev))
+                handleMessageSent()
+                setShowMobileAI(false)
+              }}
               onClose={() => setShowMobileAI(false)}
               sendChannel={sendChannel}
               onLanguageChange={handleLanguageChange}

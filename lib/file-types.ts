@@ -32,3 +32,23 @@ export function fileResponseCsp(type: string): string | null {
 export function isSafeMediaId(id: string): boolean {
   return !!id && id !== '.' && id !== '..' && !/[\\/]/.test(id) && !id.includes('..')
 }
+
+export interface StoredMedia {
+  id: string
+  contentType: string
+  name?: string
+}
+
+/** Attachments already stored on the server, from a request body: [] without any, null when one is unsafe or malformed. */
+export function validStoredMedia(input: unknown): StoredMedia[] | null {
+  if (input === undefined || input === null) return []
+  if (!Array.isArray(input)) return null
+  const out: StoredMedia[] = []
+  for (const m of input) {
+    if (!m || typeof m !== 'object') return null
+    const { id, contentType, name } = m as Record<string, unknown>
+    if (typeof id !== 'string' || !isSafeMediaId(id) || typeof contentType !== 'string') return null
+    out.push({ id, contentType, ...(typeof name === 'string' ? { name } : {}) })
+  }
+  return out
+}

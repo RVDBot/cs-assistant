@@ -377,6 +377,10 @@ function initSchema(db: Database.Database) {
     db.exec(`ALTER TABLE email_accounts ADD COLUMN poll_since DATETIME`)
     db.exec(`UPDATE email_accounts SET poll_since = datetime('now', '-1 hour') WHERE poll_since IS NULL`)
   } catch {}
+  // Highest UID the poller has seen in the mailbox: mail added after it is taken even when
+  // already read (dragged into the label). NULL: the next poll only notes the position.
+  try { db.exec(`ALTER TABLE email_accounts ADD COLUMN last_uid INTEGER`) } catch {}
+  try { db.exec(`ALTER TABLE email_accounts ADD COLUMN uid_validity TEXT`) } catch {}
 
   // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
   db.exec(`
@@ -445,6 +449,8 @@ export interface EmailAccount {
   imap_user: string
   imap_password: string
   imap_mailbox: string
+  last_uid: number | null
+  uid_validity: string | null
   poll_since: string | null
   signature_html: string | null
   smtp_host: string

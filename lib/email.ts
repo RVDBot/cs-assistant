@@ -2,7 +2,7 @@ import { getDb, type EmailAccount } from './db'
 import { detectLanguage, translateToDutch } from './claude'
 import { log } from './logger'
 import { sendPushToAllDevices } from './push'
-import { selectNewUids, mailDateToDb } from './email-cutoff'
+import { selectNewUids, mailDateToDb, uidPlan, pickNewUids, mergeUids } from './email-cutoff'
 import { resolveCustomer, planFormSplit } from './email-sender'
 import { stripQuotedHtml, stripQuotedText, htmlToPlainText } from './email-quote'
 import { buildEmailBodies } from './email-signature'
@@ -453,18 +453,37 @@ async function fetchNewEmails(account: EmailAccount) {
     console.log(`[email-poll] ${account.name}: Lock verkregen, berichten ophalen...`)
 
     try {
-      // Step 1: Quick search for unseen UIDs only (no source download).
-      // Mail that arrived before poll_since is left untouched (stays unread in the mailbox).
+      // Step 1: Which messages to take (UIDs only, no source download):
+      // - unread mail that arrived after poll_since (older unread mail stays untouched);
+      // - every message added to the mailbox since the last poll, read or not. Mail dragged
+      //   into the polled label (e.g. in Apple Mail) has usually been read already.
       const unseen: Array<{ uid: number; internalDate?: Date | string }> = []
       for await (const msg of client.fetch({ seen: false }, { uid: true, internalDate: true })) {
         unseen.push({ uid: msg.uid, internalDate: msg.internalDate })
       }
-      const unseenUids = selectNewUids(unseen, account.poll_since)
-      console.log(`[email-poll] ${account.name}: ${unseen.length} ongelezen, ${unseenUids.length} nieuw sinds ${account.poll_since ?? 'begin'}`)
+      const box = client.mailbox || null
+      const uidValidity = String(box?.uidValidity ?? '')
+      const plan = uidPlan({ lastUid: account.last_uid, uidValidity: account.uid_validity }, { uidValidity, uidNext: Number(box?.uidNext) })
+      let added: number[] = []
+      if (plan.fetchAfter != null) {
+        const range: number[] = []
+        for await (const msg of client.fetch(`${plan.fetchAfter + 1}:*`, { uid: true }, { uid: true })) range.push(msg.uid)
+        added = pickNewUids(range, plan.fetchAfter)
+      }
+      const unseenUids = mergeUids(selectNewUids(unseen, account.poll_since), added)
+      console.log(`[email-poll] ${account.name}: ${unseen.length} ongelezen, ${added.length} nieuw in de map, ${unseenUids.length} te verwerken`)
+
+      // Stored after processing: a crash before then fetches them again (duplicates are skipped by Message-ID)
+      const nextLastUid = plan.lastUid == null ? null : Math.max(plan.lastUid, ...added)
+      const saveUidPosition = () => {
+        if (nextLastUid == null) return
+        getDb().prepare('UPDATE email_accounts SET last_uid = ?, uid_validity = ? WHERE id = ?').run(nextLastUid, uidValidity, account.id)
+      }
 
       if (unseenUids.length === 0) {
         lock.release()
         await client.logout()
+        saveUidPosition()
         return
       }
 
@@ -510,6 +529,7 @@ async function fetchNewEmails(account: EmailAccount) {
           })
         }
       }
+      saveUidPosition()
     } catch (e) {
       lock.release()
       throw e

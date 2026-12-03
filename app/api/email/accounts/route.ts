@@ -79,7 +79,7 @@ export async function PUT(req: NextRequest) {
 
   // Pointing an account at another mailbox starts fresh: its existing unread mail is not imported.
   if (current && fields.imap_mailbox !== undefined && (String(fields.imap_mailbox).trim() || 'INBOX') !== current.imap_mailbox) {
-    db.prepare('UPDATE email_accounts SET poll_since = CURRENT_TIMESTAMP WHERE id = ?').run(id)
+    db.prepare('UPDATE email_accounts SET poll_since = CURRENT_TIMESTAMP, last_uid = NULL, uid_validity = NULL WHERE id = ?').run(id)
   }
 
   return NextResponse.json({ ok: true })

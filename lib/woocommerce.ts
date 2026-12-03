@@ -52,6 +52,7 @@ export interface WcOrder {
   currency: string
   payment_method_title: string
   meta_data: { key: string; value: unknown }[]
+  customer_id?: number
 }
 
 export interface OrderDetails {
@@ -149,6 +150,38 @@ async function wcFetch(endpoint: string, params: Record<string, string> = {}): P
   return res.json()
 }
 
+/** A write to the WooCommerce API. A key without write access gets a message that says how to fix it. */
+async function wcPost(endpoint: string, body: unknown): Promise<unknown> {
+  const { storeUrl, consumerKey, consumerSecret } = getCredentials()
+  if (!storeUrl || !consumerKey || !consumerSecret) throw new Error('WooCommerce niet geconfigureerd')
+  const url = new URL(`${storeUrl}/wp-json/wc/v3/${endpoint}`)
+  url.searchParams.set('consumer_key', consumerKey)
+  url.searchParams.set('consumer_secret', consumerSecret)
+  const res = await fetch(url.toString(), {
+    method: 'POST',
+    signal: AbortSignal.timeout(20000),
+    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('De WooCommerce-sleutel mag geen bestellingen aanmaken. Zet hem in WordPress op Lezen/Schrijven.')
+  }
+  if (!res.ok) {
+    const detail = await res.json().then((j: { message?: string }) => j?.message || '', () => '')
+    throw new Error(`WooCommerce API error: ${res.status}${detail ? ` (${detail})` : ''}`)
+  }
+  return res.json()
+}
+
+export async function createOrder(body: unknown): Promise<WcOrder> {
+  return await wcPost('orders', body) as WcOrder
+}
+
+/** A private note on the order, only visible to the team. */
+export async function addOrderNote(orderId: number, note: string): Promise<void> {
+  await wcPost(`orders/${orderId}/notes`, { note, customer_note: false })
+}
+
 function parseTracking(order: WcOrder): WcTrackingItem[] {
   const trackingMeta = order.meta_data?.find(m => m.key === '_wc_shipment_tracking_items')
   if (!trackingMeta?.value || !Array.isArray(trackingMeta.value)) return []
@@ -169,8 +202,12 @@ function addressesMatch(a: WcAddress, b: WcAddress): boolean {
   return a.address_1 === b.address_1 && a.city === b.city && a.postcode === b.postcode && a.country === b.country
 }
 
-function toOrderDetails(order: WcOrder): OrderDetails {
-  const { storeUrl } = getCredentials()
+/** The order's edit screen in WordPress. */
+export function orderAdminUrl(orderId: number): string {
+  return `${getCredentials().storeUrl}/wp-admin/admin.php?page=wc-orders&action=edit&id=${orderId}`
+}
+
+export function toOrderDetails(order: WcOrder): OrderDetails {
   return {
     id: order.id,
     number: order.number,
@@ -184,7 +221,7 @@ function toOrderDetails(order: WcOrder): OrderDetails {
     tracking: parseTracking(order),
     total: order.total,
     currency: order.currency,
-    adminUrl: `${storeUrl}/wp-admin/admin.php?page=wc-orders&action=edit&id=${order.id}`,
+    adminUrl: orderAdminUrl(order.id),
     paymentMethod: order.payment_method_title,
   }
 }

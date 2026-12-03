@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, History, ChevronDown, ListTodo, Printer } from 'lucide-react'
+import { Check, History, ChevronDown, ListTodo, Printer, ShoppingCart, Loader2 } from 'lucide-react'
 import TodoArchive from './TodoArchive'
 import LabelSheet from './LabelSheet'
 import { formatContactName } from '@/lib/utils'
@@ -17,6 +17,8 @@ interface Todo {
   customer_email: string | null
   ship: boolean
   label_printed_at: string | null
+  wc_order_number: string | null
+  order_url: string | null
 }
 
 // The title with the customer's name in it shown as a link (the whole line opens the conversation)
@@ -45,6 +47,9 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
   const [labels, setLabels] = useState<{ only?: number } | null>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [ticked, setTicked] = useState<Set<number>>(new Set())
+  const [ordering, setOrdering] = useState<number | null>(null)
+  // A failed or blocked order under its to-do
+  const [orderNote, setOrderNote] = useState<{ id: number; text: string; error: boolean } | null>(null)
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
 
   useEffect(() => {
@@ -98,6 +103,29 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
       setDoneCount(n => n + 1)
       setTicked(s => { const n = new Set(s); n.delete(id); return n })
     }, DONE_DELAY))
+  }
+
+  // Makes the WooCommerce order for a to-do (or reopens the one it has) in a new tab. The tab
+  // opens on the tap itself, so a popup blocker lets it through, and gets the address after.
+  async function openOrder(t: Todo) {
+    setOrderNote(null)
+    if (t.order_url) { window.open(t.order_url, '_blank', 'noopener,noreferrer'); return }
+    if (ordering) return
+    const win = window.open('', '_blank')
+    setOrdering(t.id)
+    try {
+      const res = await fetch(`/api/todos/${t.id}/order`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Bestelling aanmaken mislukt')
+      if (win && !win.closed) win.location.href = data.admin_url
+      else setOrderNote({ id: t.id, text: `Bestelling #${data.number} staat klaar. Tik nog eens op de winkelwagen om hem te openen.`, error: false })
+      load()
+    } catch (e) {
+      win?.close()
+      setOrderNote({ id: t.id, text: e instanceof Error ? e.message : 'Bestelling aanmaken mislukt', error: true })
+    } finally {
+      setOrdering(null)
+    }
   }
 
   // Hidden until there is anything at all; with only finished ones the header stays for the archive
@@ -186,16 +214,33 @@ export default function TodoList({ onSelect }: { onSelect: (conversationId: numb
                   {t.label_printed_at && (
                     <div className="text-[11px] text-success mt-0.5 flex items-center gap-1"><Check className="w-3 h-3" /> Label geprint</div>
                   )}
+                  {t.wc_order_number && (
+                    <div className="text-[11px] text-success mt-0.5 flex items-center gap-1"><ShoppingCart className="w-3 h-3" /> Bestelling #{t.wc_order_number}</div>
+                  )}
+                  {orderNote?.id === t.id && (
+                    <div className={`text-[11px] mt-0.5 ${orderNote.error ? 'text-danger' : 'text-text-secondary'}`}>{orderNote.text}</div>
+                  )}
                 </button>
                 {t.ship && (
-                  <button
-                    onClick={() => setLabels({ only: t.id })}
-                    aria-label="Label printen"
-                    title="Label printen via MyParcel"
-                    className="h-11 px-3 mr-1 shrink-0 flex items-center gap-1 text-xs text-text-tertiary hover:text-accent"
-                  >
-                    <Printer className="w-4 h-4" /> Label
-                  </button>
+                  <div className="flex shrink-0 mr-1">
+                    <button
+                      onClick={() => setLabels({ only: t.id })}
+                      aria-label="Label printen"
+                      title="Label printen via MyParcel"
+                      className="w-10 h-11 flex items-center justify-center text-text-tertiary hover:text-accent"
+                    >
+                      <Printer className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => openOrder(t)}
+                      disabled={ordering === t.id}
+                      aria-label={t.order_url ? `Bestelling #${t.wc_order_number} openen` : 'Bestelling aanmaken in WooCommerce'}
+                      title={t.order_url ? `Bestelling #${t.wc_order_number} openen in WooCommerce` : 'Bestelling aanmaken in WooCommerce (voor de fulfilmentpartij)'}
+                      className="w-10 h-11 flex items-center justify-center text-text-tertiary hover:text-accent disabled:opacity-60"
+                    >
+                      {ordering === t.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShoppingCart className="w-4 h-4" />}
+                    </button>
+                  </div>
                 )}
               </li>
             )

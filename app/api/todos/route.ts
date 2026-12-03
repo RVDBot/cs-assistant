@@ -1,19 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { cleanShipAddress, isShipTodo, labelText } from '@/lib/shipping'
+import { orderAdminUrl } from '@/lib/woocommerce'
 
-type TodoRow = { ship: number | null; title: string; [key: string]: unknown }
+type TodoRow = { ship: number | null; title: string; wc_order_id: number | null; [key: string]: unknown }
 
 // Open to-do's (oldest first) plus how many are in the archive. With ?done=1: the
-// archive, most recently finished first. `ship` says whether it is a shipping to-do.
+// archive, most recently finished first. `ship` says whether it is a shipping to-do;
+// `order_url` opens the WooCommerce order made from it.
 export async function GET(req: NextRequest) {
   const db = getDb()
   const select = `
     SELECT t.id, t.conversation_id, t.title, t.details, t.created_at, t.done_at,
-           t.ship, t.label_printed_at,
+           t.ship, t.label_printed_at, t.wc_order_id, t.wc_order_number,
            c.customer_name, c.customer_phone, c.customer_email
     FROM todos t LEFT JOIN conversations c ON c.id = t.conversation_id`
-  const withShip = (rows: TodoRow[]) => rows.map(r => ({ ...r, ship: isShipTodo(r) }))
+  const withShip = (rows: TodoRow[]) => rows.map(r => ({
+    ...r,
+    ship: isShipTodo(r),
+    order_url: r.wc_order_id ? orderAdminUrl(r.wc_order_id) : null,
+  }))
   if (req.nextUrl.searchParams.get('done') === '1') {
     return NextResponse.json(withShip(db.prepare(`${select} WHERE t.done = 1 ORDER BY t.done_at DESC, t.id DESC LIMIT 300`).all() as TodoRow[]))
   }

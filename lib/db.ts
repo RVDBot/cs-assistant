@@ -400,6 +400,9 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE todos ADD COLUMN label_printed_at DATETIME`) } catch {}
   // What goes in the package; printed on the label
   try { db.exec(`ALTER TABLE todos ADD COLUMN ship_product TEXT`) } catch {}
+  // WooCommerce order made from a shipping to-do (sent by the fulfilment partner)
+  try { db.exec(`ALTER TABLE todos ADD COLUMN wc_order_id INTEGER`) } catch {}
+  try { db.exec(`ALTER TABLE todos ADD COLUMN wc_order_number TEXT`) } catch {}
 
   // Migrate old single-account settings to email_accounts table
   try {

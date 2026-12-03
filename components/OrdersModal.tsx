@@ -2,7 +2,7 @@
 
 import Sheet from './Sheet'
 import { useState, useEffect } from 'react'
-import { X, Loader2, ChevronDown, ExternalLink, Trash2, Search, Package, MapPin, Truck, AlertCircle, RefreshCw, Phone, Mail, Hash, SearchIcon, Printer, FileText } from 'lucide-react'
+import { X, Loader2, ChevronDown, ExternalLink, Trash2, Search, Package, MapPin, Truck, AlertCircle, RefreshCw, Phone, Mail, Hash, SearchIcon, Printer, FileText, ListTodo } from 'lucide-react'
 
 interface Address {
   first_name: string
@@ -73,6 +73,7 @@ const MATCH_ICONS: Record<string, { icon: typeof Phone; label: string }> = {
   email: { icon: Mail, label: 'E-mailadres' },
   order_number: { icon: Hash, label: 'Bestelnummer' },
   manual: { icon: SearchIcon, label: 'Handmatig gezocht' },
+  todo: { icon: ListTodo, label: 'Aangemaakt vanuit to-do' },
 }
 
 function MatchBadges({ sources }: { sources?: string[] }) {

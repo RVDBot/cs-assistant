@@ -76,7 +76,7 @@ async function handle(event: MetaEvent): Promise<void> {
       // A retry that arrives late keeps the real send time
       const sentAtMs = m.timestamp * 1000
       const late = sentAtMs > 0 && Date.now() - sentAtMs > 5 * 60 * 1000
-      await processInboundMessage({
+      const result = await processInboundMessage({
         from: m.from,
         ...(m.userId ? { userId: m.userId } : {}),
         ...(m.profileName ? { profileName: m.profileName } : {}),
@@ -86,6 +86,10 @@ async function handle(event: MetaEvent): Promise<void> {
         replyTo: m.replyTo,
         ...(late ? { sentAt: sqliteTimestamp(new Date(sentAtMs)) } : {}),
       })
+      // Shows why Meta sent it again: seconds after sending (a retry comes late, a double subscription at once)
+      if (result === 'duplicate') {
+        log('info', 'whatsapp', 'Dubbele Meta-melding genegeerd', { id: m.id, secondsAfterSend: sentAtMs > 0 ? Math.round((Date.now() - sentAtMs) / 1000) : null })
+      }
       return
     }
     case 'reaction':

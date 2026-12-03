@@ -4,6 +4,7 @@ import { detectLanguage, translateToDutch } from './claude'
 import { log } from './logger'
 import { storeMedia, downloadTwilioMedia } from './media'
 import { sendPushToAllDevices } from './push'
+import { claimMessage, releaseMessage } from './inbound-claim'
 
 export type InboundResult = 'stored' | 'duplicate' | 'empty' | 'invalid'
 
@@ -79,12 +80,9 @@ export function applyReaction(targetId: string, emoji: string | null): boolean {
  * Used by both webhooks and by "Gemiste berichten ophalen" (sentAt set, notify false).
  */
 export async function processInboundMessage(msg: InboundMessage, { notify = true }: { notify?: boolean } = {}): Promise<InboundResult> {
-  const from = msg.from
-  const messageBody = msg.body
   const messageSid = msg.messageId
-  const sentAt = msg.sentAt
 
-  if (!from) {
+  if (!msg.from) {
     return 'invalid'
   }
 
@@ -94,6 +92,23 @@ export async function processInboundMessage(msg: InboundMessage, { notify = true
   if (messageSid && db.prepare('SELECT 1 FROM messages WHERE twilio_sid = ?').get(messageSid)) {
     return 'duplicate'
   }
+  // Still being processed by an earlier delivery (it waits on the AI before storing): never twice
+  if (!claimMessage(messageSid)) {
+    return 'duplicate'
+  }
+  try {
+    return await storeInbound(msg, notify)
+  } finally {
+    releaseMessage(messageSid)
+  }
+}
+
+async function storeInbound(msg: InboundMessage, notify: boolean): Promise<InboundResult> {
+  const from = msg.from
+  const messageBody = msg.body
+  const messageSid = msg.messageId
+  const sentAt = msg.sentAt
+  const db = getDb()
 
   // Download and store the attachments
   const mediaItems: Array<{ id: string; contentType: string; name?: string }> = []

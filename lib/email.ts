@@ -360,10 +360,11 @@ async function rebuildRecentEmailText() {
   console.log(`[email] Tekst opnieuw opgebouwd en vertaald: ${rebuilt} van ${rows.length} recente emails`)
 }
 
-// One-time cleanup: strip quoted history from email HTML stored before quotes were stripped on arrival
+// One-time cleanup: strip quoted history from stored email HTML (v2: also Outlook's
+// "From: … Date: … Subject:" reply header, as Outlook for Mac and desktop write it)
 function stripQuotesFromStoredEmails() {
   const db = getDb()
-  const KEY = 'email_quotes_stripped_v1'
+  const KEY = 'email_quotes_stripped_v2'
   if (db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY)) return
   const rows = db.prepare(`SELECT id, email_html FROM messages WHERE channel = 'email' AND direction = 'inbound' AND email_html IS NOT NULL`).all() as Array<{ id: number; email_html: string }>
   const update = db.prepare('UPDATE messages SET email_html = ? WHERE id = ?')

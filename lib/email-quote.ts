@@ -3,6 +3,7 @@
 // tests in tests/ dit bestand direct met `node --test` kunnen laden.
 import * as cheerio from 'cheerio'
 import { convert } from 'html-to-text'
+import type { AnyNode, Element } from 'domhandler'
 
 // "On … wrote:", "Op … schreef …:", "Op … heeft … (het volgende) geschreven:", etc.
 const ATTRIBUTION = [
@@ -47,19 +48,76 @@ const QUOTE_SELECTORS = [
   'blockquote',
 ].join(',')
 
+// A reply header ("From: … Sent/Date: … Subject: …") in the languages customers write in
+const HEADER_FROM = /^(From|Van|Von|De|Da|Från|Fra)\s?:\s*\S/
+const HEADER_DATE = /(?<!\p{L})(Sent|Date|Verzonden|Datum|Gesendet|Envoyé|Enviado|Inviato|Data|Skickat|Sendt)\s?:/u
+const HEADER_SUBJECT = /(?<!\p{L})(Subject|Onderwerp|Betreff|Objet|Asunto|Oggetto|Assunto|Ämne|Emne)\s?:/u
+const isReplyHeader = (text: string) => HEADER_FROM.test(text) && HEADER_DATE.test(text) && HEADER_SUBJECT.test(text)
+
+const BLOCKS = new Set(['p', 'div', 'table', 'tr', 'td', 'li', 'ul', 'ol', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'hr'])
+/** The text as read, with a break at every <br> and block, so header lines don't run together. */
+function readText(node: AnyNode): string {
+  if (node.type === 'text') return node.data
+  if (node.type !== 'tag' && node.type !== 'root') return ''
+  if (node.type === 'tag' && node.name === 'br') return '\n'
+  const inner = node.children.map(readText).join('')
+  return node.type === 'tag' && BLOCKS.has(node.name) ? `\n${inner}\n` : inner
+}
+const lineText = (node: AnyNode) => readText(node).replace(/\s+/g, ' ').trim()
+
+/** The first bit of text in an element: a cheap check before reading all of it. */
+function firstText(node: AnyNode): string {
+  if (node.type === 'text') return node.data.trim()
+  if (node.type !== 'tag') return ''
+  for (const child of node.children) { const t = firstText(child); if (t) return t }
+  return ''
+}
+const STARTS_WITH_FROM = /^(From|Van|Von|De|Da|Från|Fra)(?!\p{L})/u
+
+const isBlank = ($: cheerio.CheerioAPI, node: AnyNode) => {
+  const $n = $(node)
+  if (node.type === 'text') return !$n.text().trim()
+  if (node.type !== 'tag') return node.type === 'comment'
+  if ($n.is('img, video, iframe, object') || $n.find('img, video, iframe, object').length) return false
+  return !$n.text().trim()
+}
+
+/**
+ * Removes `start` and everything after it in reading order, also where it shares a wrapper
+ * with the new text above it; then the separator line, breaks and empty paragraphs the
+ * cut leaves dangling at the end.
+ */
+function cutFrom($: cheerio.CheerioAPI, start: cheerio.Cheerio<AnyNode>) {
+  let node: AnyNode | null = start.get(0) ?? null
+  let first = true
+  while (node) {
+    for (let sib = node.next; sib; ) { const next: AnyNode | null = sib.next; $(sib).remove(); sib = next }
+    const parent: AnyNode | null = node.parent && node.parent.type === 'tag' ? node.parent : null
+    if (first) { $(node).remove(); first = false }
+    node = parent
+  }
+  for (let guard = 0; guard < 200; guard++) {
+    let last: AnyNode | undefined = $.root().get(0)?.lastChild ?? undefined
+    while (last && last.type === 'tag' && last.lastChild && !isBlank($, last)) last = last.lastChild
+    if (!last || !isBlank($, last)) break
+    $(last).remove()
+  }
+}
+
 export function stripQuotedHtml(html: string): string {
   const $ = cheerio.load(html, null, false)
 
   // Outlook: everything from the reply header onwards is history
-  const outlookStart = $('#appendonsend, #divRplyFwdMsg, #x_divRplyFwdMsg').first()
-  if (outlookStart.length) {
-    let node = outlookStart.prev().is('hr') ? outlookStart.prev() : outlookStart
-    // Walk up to a top-level node so following siblings cover the rest of the mail
-    while (node.parent().length && !node.parent().is('body, html') && node.parent().get(0) !== $.root().get(0)) {
-      node = node.parent()
-    }
-    node.nextAll().remove()
-    node.remove()
+  const outlookStart = $('#appendonsend, #divRplyFwdMsg, #x_divRplyFwdMsg, #mail-editor-reference-message-container').first()
+  if (outlookStart.length) cutFrom($, outlookStart.prev().is('hr') ? outlookStart.prev() : outlookStart)
+
+  // A reply header without a known container (Outlook desktop, Outlook for Mac after
+  // sanitising): cut at the first element that starts with one
+  const root = $.root().get(0)
+  const allText = root ? lineText(root) : ''
+  if (HEADER_DATE.test(allText) && HEADER_SUBJECT.test(allText)) {
+    const header = $('div, p, span, font, td, table').filter((_, el: Element) => STARTS_WITH_FROM.test(firstText(el)) && isReplyHeader(lineText(el))).first()
+    if (header.length) cutFrom($, header)
   }
 
   $(QUOTE_SELECTORS).remove()

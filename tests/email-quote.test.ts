@@ -65,3 +65,34 @@ test('plain text from HTML keeps line breaks but drops link targets and tracking
     'Help request received from Elaine Asker\n\nHi,\nI lost the screw.\nThankyou\n\nElaine Asker\nelaineasker@yahoo.co.uk\n\nBekijk bestelling',
   )
 })
+
+test('Outlook for Mac/iPhone: the reply header and our quoted mail below it are removed', () => {
+  const html = `<div class="WordSection1">
+    <p class="MsoNormal">Hi Ruben, thanks for the prompt response!&nbsp; The classic RPM Speed Rope 4.0 Session in black.</p>
+    <p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Chris</p><p class="MsoNormal">&nbsp;</p>
+    <div id="mail-editor-reference-message-container"><div class="ms-outlook-mobile-reference-message skipProofing">
+      <div style="border:none;border-top:solid #B5C4DF 1.0pt;padding:3.0pt 0in 0in 0in">
+        <p class="MsoNormal" style="margin-bottom:12.0pt"><b><span style="color:black">From: </span></b><span style="color:black">Speed Rope Shop &lt;shop@example.com&gt;<br><b>Date: </b>Friday, December 4, 2026 at 7:14 AM<br><b>To: </b>Chris &lt;chris@example.com&gt;<br><b>Subject: </b>Re: Help request</span></p>
+      </div>
+      <div><p>Hi Chris!</p><p>Unfortunately we don't ship to the United States.</p><p>Regards,</p></div>
+    </div></div>
+  </div>`
+  const out = stripQuotedHtml(html)
+  assert.match(out, /thanks for the prompt response/)
+  assert.match(out, /Chris<\/p>/)
+  assert.doesNotMatch(out, /From:|Subject:|Hi Chris!|United States|Regards/)
+})
+
+test('a reply header without a known container (Outlook desktop, NL) cuts there, and keeps the new text in the same wrapper', () => {
+  const html = `<div class="WordSection1"><p class="MsoNormal">Dank je, ik heb hem ontvangen.</p><p class="MsoNormal">&nbsp;</p>
+    <div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm"><p class="MsoNormal"><b>Van:</b> Speed Rope Shop &lt;shop@example.com&gt;<br><b>Verzonden:</b> vrijdag 4 december 2026 07:14<br><b>Aan:</b> Klant<br><b>Onderwerp:</b> Re: bestelling</p></div>
+    <p class="MsoNormal">&nbsp;</p><p class="MsoNormal">Hoi, je bestelling is verzonden.</p></div>`
+  const out = stripQuotedHtml(html)
+  assert.match(out, /ik heb hem ontvangen/)
+  assert.doesNotMatch(out, /Van:|Onderwerp:|is verzonden|border-top/)
+})
+
+test('"From:" and "Subject:" in the customer\'s own words (no date line) are no reply header', () => {
+  const html = `<p>From: my old address I moved last week. Subject: change of address for order 1234</p>`
+  assert.equal(norm(stripQuotedHtml(html)), norm(html))
+})

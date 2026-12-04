@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import {
-  verifyMetaSignature, customerKey, parseMetaWebhook,
+  verifyMetaSignature, customerKey, parseMetaWebhook, isNoiseMessage,
   textPayload, mediaPayload, templatePayload, reactionPayload, readPayload, typingPayload,
   templateSlug, checkPlaceholders, checkTemplateBody, TEMPLATE_LANGUAGES,
 } from '../lib/meta-format.ts'
@@ -185,4 +185,46 @@ test('the token check lists the accounts the token may send for', async () => {
   const { messagingTargets } = await import('../lib/meta-format.ts')
   assert.deepEqual(messagingTargets({ granular_scopes: [{ scope: 'whatsapp_business_messaging', target_ids: ['1', '2'] }] }), ['1', '2'])
   assert.equal(messagingTargets({ granular_scopes: [] }), null)
+})
+
+// Meta sends "unsupported" with unsupported.type for things the Cloud API does not pass on
+const unsupported = (id: string, type?: string, code = 131051) => ({
+  from: '31612345678', id, timestamp: '1', type: 'unsupported',
+  errors: [{ code, title: 'Message type unknown' }], ...(type ? { unsupported: { type } } : {}),
+})
+
+test('an album notice, a pin and keep-in-chat are noise: the photos of an album arrive on their own', () => {
+  const events = parseMetaWebhook(wrap({
+    contacts: [contact],
+    messages: [unsupported('A', 'album'), unsupported('P', 'pin'), unsupported('K', 'keep_in_chat'), unsupported('E', 'edit')],
+  })) as any[]
+  assert.deepEqual(events.map(e => isNoiseMessage(e.message)), [true, true, true, false])
+})
+
+test('other unsupported messages say what the customer did, in Dutch', () => {
+  const events = parseMetaWebhook(wrap({
+    contacts: [contact],
+    messages: [
+      unsupported('E', 'edit'), unsupported('P', 'poll_creation'), unsupported('V', 'poll_update'),
+      unsupported('I', 'image'), unsupported('G', 'group_invite'), unsupported('O', 'order'),
+      unsupported('N', undefined, 131060),
+    ],
+  })) as any[]
+  assert.match(events[0].message.text, /bewerkt/)
+  assert.match(events[1].message.text, /peiling/)
+  assert.match(events[2].message.text, /stemde/)
+  assert.match(events[3].message.text, /opnieuw te sturen/)
+  assert.match(events[4].message.text, /groep/)
+  assert.equal(events[5].message.text, '⚠️ Niet-ondersteund bericht (order)')
+  assert.match(events[6].message.text, /niet beschikbaar/)
+  assert.equal(events[0].message.unsupportedType, 'edit')
+})
+
+test('our own notice texts are marked, so they are not translated or used to detect the language', () => {
+  const events = parseMetaWebhook(wrap({
+    contacts: [contact],
+    messages: [unsupported('E', 'edit'), { from: '31612345678', id: 'T', timestamp: '1', type: 'text', text: { body: 'Hello there' } }],
+  })) as any[]
+  assert.equal(events[0].message.notice, true)
+  assert.equal(events[1].message.notice, undefined)
 })

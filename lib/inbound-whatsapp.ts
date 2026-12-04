@@ -29,6 +29,8 @@ export interface InboundMessage {
   replyTo?: string | null
   /** The real send time (SQLite format) for a message processed later; otherwise now */
   sentAt?: string
+  /** The body is our own Dutch notice (an unsupported message), not the customer's words */
+  notice?: boolean
 }
 
 /** Twilio's webhook fields as a neutral message, or a reaction, or invalid. */
@@ -172,8 +174,9 @@ async function storeInbound(msg: InboundMessage, notify: boolean): Promise<Inbou
   let language = conv.detected_language || 'en'
   let dutchContent = content
 
-  // Only translate if there's actual text (not just media labels)
-  if (messageBody) {
+  // Only translate if there's actual text (not just media labels). Our own Dutch notice is
+  // neither translated nor used to detect the customer's language.
+  if (messageBody && !msg.notice) {
     try {
       // Keep the conversation's language for short replies ("Thanks") and when it was set
       // by hand; the first message from this customer is always detected

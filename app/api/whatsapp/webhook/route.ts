@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { log } from '@/lib/logger'
 import { getMetaConfig, downloadMetaMedia } from '@/lib/meta'
-import { verifyMetaSignature, parseMetaWebhook, type MetaEvent } from '@/lib/meta-format'
+import { verifyMetaSignature, parseMetaWebhook, isNoiseMessage, type MetaEvent } from '@/lib/meta-format'
 import { getProvider } from '@/lib/whatsapp'
 import { processInboundMessage, applyReaction } from '@/lib/inbound-whatsapp'
 import { applyStatusUpdate } from '@/lib/status-update'
@@ -72,7 +72,9 @@ async function handle(event: MetaEvent): Promise<void> {
   switch (event.kind) {
     case 'message': {
       const m = event.message
-      if (m.type === 'unsupported' || m.type === 'unknown') log('info', 'whatsapp', `Niet-ondersteund WhatsApp-bericht (${m.type})`, { id: m.id })
+      if (m.notice) log('info', 'whatsapp', `Niet-ondersteund WhatsApp-bericht (${m.unsupportedType || m.type})`, { id: m.id })
+      // An album's photos arrive as separate messages; its notice, a pin or keep-in-chat add nothing
+      if (isNoiseMessage(m)) return
       // A retry that arrives late keeps the real send time
       const sentAtMs = m.timestamp * 1000
       const late = sentAtMs > 0 && Date.now() - sentAtMs > 5 * 60 * 1000
@@ -85,6 +87,7 @@ async function handle(event: MetaEvent): Promise<void> {
         media: m.media ? [{ contentType: m.media.mimeType.split(';')[0].trim(), filename: m.media.filename, download: () => downloadMetaMedia(m.media!.id) }] : [],
         replyTo: m.replyTo,
         ...(late ? { sentAt: sqliteTimestamp(new Date(sentAtMs)) } : {}),
+        ...(m.notice ? { notice: true } : {}),
       })
       // Shows why Meta sent it again: seconds after sending (a retry comes late, a double subscription at once)
       if (result === 'duplicate') {

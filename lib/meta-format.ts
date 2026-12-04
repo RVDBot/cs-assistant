@@ -40,6 +40,10 @@ export interface MetaInbound {
   text: string
   media: { id: string; mimeType: string; filename?: string } | null
   replyTo: string | null
+  /** For type 'unsupported': what Meta did not pass on (edit, album, poll_creation, …) */
+  unsupportedType?: string
+  /** The text is our own Dutch notice, not the customer's words: not translated */
+  notice?: boolean
 }
 
 export type MetaEvent =
@@ -50,6 +54,31 @@ export type MetaEvent =
 
 type Json = Record<string, any>
 const MEDIA_TYPES = ['image', 'video', 'audio', 'document', 'sticker']
+// Types whose text is the customer's own; anything else gets a notice from us
+const CUSTOMER_TEXT_TYPES = new Set([...MEDIA_TYPES, 'text', 'location', 'contacts', 'button', 'interactive', 'system'])
+// Unsupported notices without anything for the team: an album's photos arrive as separate
+// messages, a pin or keep-in-chat changes nothing in the conversation
+const NOISE_TYPES = new Set(['album', 'pin', 'keep_in_chat'])
+
+/** What the customer did that Meta does not pass on, as a short Dutch line. */
+function unsupportedText(m: Json): string {
+  if (m.errors?.[0]?.code === 131060) return '⚠️ Bericht niet beschikbaar bij WhatsApp. Vraag de klant het opnieuw te sturen.'
+  const type: string = m.unsupported?.type || ''
+  switch (type) {
+    case 'edit': return '✏️ Klant heeft een bericht bewerkt (de nieuwe tekst geeft WhatsApp niet door)'
+    case 'poll_creation': return '📊 Klant stuurde een peiling (de inhoud geeft WhatsApp niet door)'
+    case 'poll_update': return '📊 Klant stemde in een peiling'
+    case 'image': case 'gif': case 'media_placeholder':
+      return '⚠️ Foto of video kwam niet door. Vraag de klant hem opnieuw te sturen.'
+    case 'group_invite': return '👥 Klant stuurde een uitnodiging voor een WhatsApp-groep'
+    default: return type ? `⚠️ Niet-ondersteund bericht (${type})` : '⚠️ Niet-ondersteund bericht'
+  }
+}
+
+/** A notice that is not stored as a message (see NOISE_TYPES). */
+export function isNoiseMessage(m: MetaInbound): boolean {
+  return m.type === 'unsupported' && NOISE_TYPES.has(m.unsupportedType || '')
+}
 
 function textOf(m: Json): string {
   switch (m.type) {
@@ -70,6 +99,7 @@ function textOf(m: Json): string {
       return i.button_reply?.title || i.list_reply?.title || i.nfm_reply?.body || ''
     }
     case 'system': return m.system?.body || ''
+    case 'unsupported': return unsupportedText(m)
     default: return '⚠️ Niet-ondersteund bericht'
   }
 }
@@ -108,6 +138,8 @@ export function parseMetaWebhook(body: unknown): MetaEvent[] {
           message: {
             id: m.id, from, ...(userId ? { userId } : {}), ...(contact?.profile?.name ? { profileName: contact.profile.name } : {}),
             timestamp: Number(m.timestamp) || 0, type: m.type || 'unknown', text: textOf(m), media, replyTo: m.context?.id || null,
+            ...(m.type === 'unsupported' && m.unsupported?.type ? { unsupportedType: String(m.unsupported.type) } : {}),
+            ...(CUSTOMER_TEXT_TYPES.has(m.type) ? {} : { notice: true }),
           },
         })
       }

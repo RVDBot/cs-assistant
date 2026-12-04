@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus, Clock, Smile, Reply } from 'lucide-react'
 import { statusInfo, statusErrorText } from '@/lib/message-status'
 import { parseDbDate } from '@/lib/utils'
@@ -8,6 +8,9 @@ import OrdersModal from '@/components/OrdersModal'
 import Sheet from '@/components/Sheet'
 import TodoSheet from '@/components/TodoSheet'
 import MonsterAvatar from '@/components/MonsterAvatar'
+import PhotoAlbum from '@/components/PhotoAlbum'
+import Lightbox, { type LightboxItem } from '@/components/Lightbox'
+import { albumRoles, imageItems, isPhotoLabel } from '@/lib/album'
 import EmailFrame from '@/components/EmailFrame'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
 
@@ -128,7 +131,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [templateVars, setTemplateVars] = useState<Record<string, string>>({})
   const [sendingTemplate, setSendingTemplate] = useState(false)
   const [windowTimeLeft, setWindowTimeLeft] = useState<number | null>(null)
-  const [lightbox, setLightbox] = useState<{ src: string; filename: string } | null>(null)
+  const [lightbox, setLightbox] = useState<{ items: LightboxItem[]; start: number } | null>(null)
   const [attachedFiles, setAttachedFiles] = useState<File[]>([])
   // Attachments already stored on the server (the invoice pdf), sent along as media
   const setAttachedMedia = (update: StoredMedia[] | ((prev: StoredMedia[]) => StoredMedia[])) =>
@@ -425,6 +428,9 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
   // The latest outgoing message shows its status in words: "did the customer get it?"
   const lastOutboundId = [...messages].reverse().find(m => m.direction === 'outbound')?.id
+  // Photos sent together (Meta delivers an album as separate messages) show as one album
+  const albums = useMemo(() => albumRoles(messages), [messages])
+  const messagesById = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages])
 
   if (!conversationId) {
     return (
@@ -628,16 +634,29 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           <div className="text-center text-text-tertiary text-sm py-8">Geen berichten</div>
         )}
         {messages.map((msg, i) => {
+          // Photos sent together show as one album in the first one's bubble
+          const album = albums.get(msg.id)
+          if (album && album.role !== 'lead') return null
+          const members = album?.role === 'lead' ? album.memberIds.map(id => messagesById.get(id)!).filter(Boolean) : [msg]
+          const tail = members[members.length - 1]
           const isInbound = msg.direction === 'inbound'
-          const status = isInbound ? null : statusInfo(msg.status, msg.channel || 'whatsapp')
+          const status = isInbound ? null : statusInfo(tail.status, tail.channel || 'whatsapp')
           const showDate = i === 0 || parseDbDate(messages[i - 1].sent_at).toDateString() !== parseDbDate(msg.sent_at).toDateString()
-          const reactions: string[] = (() => { try { return JSON.parse(msg.reactions || '[]') } catch { return [] } })()
+          const reactions: string[] = [...new Set(members.flatMap(m => { try { return JSON.parse(m.reactions || '[]') as string[] } catch { return [] } }))]
+          const photos: LightboxItem[] = members.flatMap(m => (imageItems(m.media_url) || []).map((p, n) => ({
+            src: p.id ? `/api/media/${p.id}?type=${encodeURIComponent(p.contentType)}` : p.url || '',
+            filename: p.id || `foto-${m.id}-${n}`,
+          })))
 
           // For outbound messages: show content_customer_lang (what was sent to customer)
           // Fall back to content if not available
           const outboundText = msg.content_customer_lang || msg.content
           // Show Dutch toggle for outbound if different from what was sent
           const outboundHasDutch = !isInbound && msg.content && msg.content !== outboundText
+          // A photo without caption needs no "📷 Afbeelding" under it; without a quote above it
+          // the bubble hugs the photo
+          const hideLabel = photos.length > 0 && isPhotoLabel(isInbound ? msg.content : outboundText)
+          const photoOnly = hideLabel && !msg.reply_to
 
           return (
             <div key={msg.id} className="fade-in">
@@ -650,7 +669,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               )}
               <div className={`group flex ${isInbound ? 'justify-start' : 'justify-end'} mb-1`}>
                 {/* An email in its frame cannot size the bubble to its text, so it gets the full width */}
-                <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound && msg.channel === 'email' && msg.email_html ? 'w-full' : ''} ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} px-3 py-2 rounded-lg`}>
+                <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound && msg.channel === 'email' && msg.email_html ? 'w-full' : ''} ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} ${photoOnly ? 'p-1' : 'px-3 py-2'} rounded-lg`}>
                   {/* A reply to a specific message: show what it refers to */}
                   {msg.reply_to && (() => {
                     const quoted = messages.find(m => m.twilio_sid === msg.reply_to)
@@ -725,12 +744,19 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                     </div>
                   )}
 
+                  {/* Several photos (an album, or one message with more): one block */}
+                  {photos.length > 1 && (
+                    <div className={hideLabel ? '' : 'mb-2'}>
+                      <PhotoAlbum items={photos} onOpen={start => setLightbox({ items: photos, start })} />
+                    </div>
+                  )}
+
                   {/* WhatsApp media (images, videos, audio) */}
-                  {msg.media_url && (() => {
+                  {msg.media_url && photos.length < 2 && (() => {
                     try {
                       const items = JSON.parse(msg.media_url) as Array<{ id?: string; url?: string; contentType: string; name?: string }>
                       return (
-                        <div className="mb-2 space-y-2">
+                        <div className={hideLabel ? '' : 'mb-2 space-y-2'}>
                           {items.map((m, i) => {
                             const src = m.id ? `/api/media/${m.id}?type=${encodeURIComponent(m.contentType)}` : m.url || ''
                             const filename = m.id || `media-${i}`
@@ -741,7 +767,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                                     src={src}
                                     alt="Afbeelding"
                                     className="max-w-full rounded max-h-64 object-contain cursor-pointer"
-                                    onClick={() => setLightbox({ src, filename })}
+                                    onClick={() => setLightbox({ items: [{ src, filename }], start: 0 })}
                                   />
                                   <a
                                     href={src}
@@ -775,7 +801,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   {/* Message content: HTML for emails, plain text for others */}
                   {isInbound && msg.channel === 'email' && msg.email_html ? (
                     <EmailFrame html={msg.email_html} />
-                  ) : (
+                  ) : hideLabel ? null : (
                     <p className={`${isInbound ? 'text-text-primary' : 'text-white'} text-sm leading-relaxed whitespace-pre-wrap break-words`}>
                       {isInbound ? msg.content : outboundText}
                     </p>
@@ -790,7 +816,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                     </div>
                   )}
 
-                  <div className={`flex items-center gap-1 mt-1 ${isInbound ? 'justify-start' : 'justify-end'}`}>
+                  <div className={`flex items-center gap-1 ${photoOnly ? 'px-1.5 pt-1 pb-0.5' : 'mt-1'} ${isInbound ? 'justify-start' : 'justify-end'}`}>
                     {msg.template_id && (
                       <span title="Template bericht"><FileStack className={`w-2.5 h-2.5 ${isInbound ? 'text-accent' : 'text-white/60'}`} /></span>
                     )}
@@ -799,7 +825,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                     ) : (
                       <MessageSquare className={`w-2.5 h-2.5 ${isInbound ? 'text-text-tertiary' : 'text-white/60'}`} />
                     )}
-                    <span className={`text-[10px] ${isInbound ? 'text-text-tertiary' : 'text-white/60'}`}>{formatTime(msg.sent_at)}</span>
+                    <span className={`text-[10px] ${isInbound ? 'text-text-tertiary' : 'text-white/60'}`}>{formatTime(tail.sent_at)}</span>
                     {status && (
                       <span title={status.label} aria-label={status.label}>
                         {status.kind === 'read' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-300" /> :
@@ -814,7 +840,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
                   {/* Reactions */}
                   {reactions.length > 0 && (
-                    <div className={`flex flex-wrap gap-1 mt-1.5 ${isInbound ? 'justify-start' : 'justify-end'}`}>
+                    <div className={`flex flex-wrap gap-1 mt-1.5 ${photoOnly ? 'px-1.5 pb-0.5' : ''} ${isInbound ? 'justify-start' : 'justify-end'}`}>
                       {reactions.map((emoji, idx) => (
                         <span key={idx} className="text-base leading-none">{emoji}</span>
                       ))}
@@ -855,14 +881,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               {status && (status.kind === 'failed' || status.kind === 'notSent') && (
                 <div className="flex justify-end -mt-0.5 mb-1.5">
                   <span className={`text-[11px] ${status.kind === 'failed' ? 'text-danger' : 'text-warning'}`}>
-                    {status.label}{status.kind === 'failed' && msg.status_error ? `: ${statusErrorText(msg.status_error)}` : ''}
+                    {status.label}{status.kind === 'failed' && tail.status_error ? `: ${statusErrorText(tail.status_error)}` : ''}
                   </span>
                 </div>
               )}
-              {status && status.kind !== 'failed' && status.kind !== 'notSent' && msg.id === lastOutboundId && (
+              {status && status.kind !== 'failed' && status.kind !== 'notSent' && tail.id === lastOutboundId && (
                 <div className="flex justify-end -mt-0.5 mb-1.5">
                   <span className={`text-[11px] ${status.kind === 'read' ? 'text-success font-medium' : 'text-text-tertiary'}`}>
-                    {status.label}{(status.kind === 'read' || status.kind === 'delivered') && msg.status_at ? ` · ${formatTime(msg.status_at)}` : ''}
+                    {status.label}{(status.kind === 'read' || status.kind === 'delivered') && tail.status_at ? ` · ${formatTime(tail.status_at)}` : ''}
                   </span>
                 </div>
               )}
@@ -1203,37 +1229,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         />
       )}
 
-      {/* Image lightbox */}
-      {lightbox && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80"
-          onClick={() => setLightbox(null)}
-        >
-          <div className="absolute top-4 right-4 flex gap-2">
-            <a
-              href={lightbox.src}
-              download={lightbox.filename}
-              onClick={e => e.stopPropagation()}
-              className="p-2 bg-black/60 rounded-full text-white hover:bg-black/80 transition-colors"
-              title="Download"
-            >
-              <Download className="w-5 h-5" />
-            </a>
-            <button
-              onClick={() => setLightbox(null)}
-              className="p-2 bg-black/60 rounded-full text-white hover:bg-black/80 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <img
-            src={lightbox.src}
-            alt="Vergroot"
-            className="max-w-[90vw] max-h-[90vh] object-contain rounded-lg"
-            onClick={e => e.stopPropagation()}
-          />
-        </div>
-      )}
+      {/* Photo full screen; an album can be browsed */}
+      {lightbox && <Lightbox items={lightbox.items} start={lightbox.start} onClose={() => setLightbox(null)} />}
     </div>
   )
 }

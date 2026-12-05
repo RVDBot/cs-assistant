@@ -3,7 +3,8 @@ import { detectLanguage, translateToDutch } from './claude'
 import { log } from './logger'
 import { sendPushToAllDevices } from './push'
 import { selectNewUids, mailDateToDb, uidPlan, pickNewUids, mergeUids } from './email-cutoff'
-import { resolveCustomer, planFormSplit } from './email-sender'
+import { resolveCustomer, isOwnMail, planFormSplit } from './email-sender'
+import { parseMailboxes, referencedIds, formCustomerName } from './mailboxes'
 import { stripQuotedHtml, stripQuotedText, htmlToPlainText } from './email-quote'
 import { buildEmailBodies } from './email-signature'
 import { shouldDetectLanguage } from './language'
@@ -155,13 +156,15 @@ export async function testAccountConnection(accountId: number): Promise<{ imap: 
     })
     await client.connect()
     try {
-      const mailbox = account.imap_mailbox || 'INBOX'
+      // Every folder the account polls, and the reply folder, must exist
+      const wanted = [...parseMailboxes(account.imap_mailbox), ...(account.reply_mailbox?.trim() ? [account.reply_mailbox.trim()] : [])]
       const boxes = await client.list()
-      if (boxes.some(b => b.path === mailbox)) {
+      const missing = wanted.filter(m => !boxes.some(b => b.path === m))
+      if (!missing.length) {
         imapOk = true
       } else {
         const available = boxes.map(b => b.path).filter(p => p !== '[Gmail]').join(', ')
-        errors.push(`IMAP: mailbox "${mailbox}" niet gevonden. Beschikbaar: ${available}`)
+        errors.push(`IMAP: ${missing.map(m => `map "${m}"`).join(' en ')} niet gevonden. Beschikbaar: ${available}`)
       }
     } finally {
       await client.logout()
@@ -216,7 +219,7 @@ async function lookupEnvelopes(account: EmailAccount, messageIds: string[]): Pro
   const envelopes = new Map<string, Envelope>()
   await client.connect()
   try {
-    const lock = await client.getMailboxLock(account.imap_mailbox || 'INBOX')
+    const lock = await client.getMailboxLock(parseMailboxes(account.imap_mailbox)[0])
     try {
       for (const id of messageIds) {
         const uids = await client.search({ header: { 'message-id': id } }, { uid: true })
@@ -467,100 +470,175 @@ async function fetchNewEmails(account: EmailAccount) {
     tls: { rejectUnauthorized: false },
   })
 
-  try {
-    console.log(`[email-poll] ${account.name}: Verbinden met IMAP...`)
-    await client.connect()
-    console.log(`[email-poll] ${account.name}: Verbonden, mailbox "${account.imap_mailbox || 'INBOX'}" locken...`)
-    const mailbox = account.imap_mailbox || 'INBOX'
-    const lock = await client.getMailboxLock(mailbox)
-    console.log(`[email-poll] ${account.name}: Lock verkregen, berichten ophalen...`)
+  type Fetched = { uid: number; envelope: Record<string, unknown>; source: Buffer }
+  const fetched: Fetched[] = []
+  // Positions are stored after processing: a crash before then fetches the mail again
+  // (duplicates are skipped by Message-ID)
+  const savePositions: Array<() => void> = []
 
+  // One message's full source, with a timeout so one stuck message cannot hang the poll
+  const fetchSource = async (mailbox: string, uid: number): Promise<void> => {
     try {
-      // Step 1: Which messages to take (UIDs only, no source download):
-      // - unread mail that arrived after poll_since (older unread mail stays untouched);
-      // - every message added to the mailbox since the last poll, read or not. Mail dragged
-      //   into the polled label (e.g. in Apple Mail) has usually been read already.
+      const msg = await Promise.race([
+        client.fetchOne(String(uid), { envelope: true, source: true }, { uid: true }),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Timeout bij ophalen uid=${uid}`)), 30000)),
+      ])
+      if (!msg || !msg.source) return
+      console.log(`[email-poll] ${account.name} · ${mailbox}: uid=${uid} opgehaald (${(msg.source.length / 1024) | 0}KB)`)
+      fetched.push({ uid, envelope: msg.envelope as unknown as Record<string, unknown>, source: msg.source })
+    } catch (e) {
+      console.error(`[email-poll] ${account.name} · ${mailbox}: Overgeslagen uid=${uid}:`, e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  // A label: everything that arrives in it is customer service mail
+  const collectFromLabel = async (mailbox: string) => {
+    const lock = await client.getMailboxLock(mailbox)
+    try {
+      const state = readMailboxState(account.id, mailbox)
+      const since = state?.since ?? dbNow() // a folder polled for the first time starts now
+      // Which messages to take (UIDs only, no source download):
+      // - unread mail that arrived after `since` (older unread mail stays untouched);
+      // - every message added to the folder since the last poll, read or not. Mail dragged
+      //   into the label (e.g. in Apple Mail) has usually been read already.
       const unseen: Array<{ uid: number; internalDate?: Date | string }> = []
       for await (const msg of client.fetch({ seen: false }, { uid: true, internalDate: true })) {
         unseen.push({ uid: msg.uid, internalDate: msg.internalDate })
       }
       const box = client.mailbox || null
-      const uidValidity = String(box?.uidValidity ?? '')
-      const plan = uidPlan({ lastUid: account.last_uid, uidValidity: account.uid_validity }, { uidValidity, uidNext: Number(box?.uidNext) })
+      const uidValidity = String((box && box.uidValidity) ?? '')
+      const plan = uidPlan({ lastUid: state?.last_uid ?? null, uidValidity: state?.uid_validity ?? null }, { uidValidity, uidNext: Number(box && box.uidNext) })
       let added: number[] = []
       if (plan.fetchAfter != null) {
         const range: number[] = []
         for await (const msg of client.fetch(`${plan.fetchAfter + 1}:*`, { uid: true }, { uid: true })) range.push(msg.uid)
         added = pickNewUids(range, plan.fetchAfter)
       }
-      const unseenUids = mergeUids(selectNewUids(unseen, account.poll_since), added)
-      console.log(`[email-poll] ${account.name}: ${unseen.length} ongelezen, ${added.length} nieuw in de map, ${unseenUids.length} te verwerken`)
-
-      // Stored after processing: a crash before then fetches them again (duplicates are skipped by Message-ID)
+      const uids = mergeUids(selectNewUids(unseen, since), added)
+      console.log(`[email-poll] ${account.name} · ${mailbox}: ${unseen.length} ongelezen, ${added.length} nieuw in de map, ${uids.length} te verwerken`)
       const nextLastUid = plan.lastUid == null ? null : Math.max(plan.lastUid, ...added)
-      const saveUidPosition = () => {
-        if (nextLastUid == null) return
-        getDb().prepare('UPDATE email_accounts SET last_uid = ?, uid_validity = ? WHERE id = ?').run(nextLastUid, uidValidity, account.id)
-      }
+      savePositions.push(() => saveMailboxState(account.id, mailbox, nextLastUid, uidValidity, since))
+      if (!uids.length) return
 
-      if (unseenUids.length === 0) {
-        lock.release()
-        await client.logout()
-        saveUidPosition()
-        return
-      }
-
-      // Step 2: Mark ALL as seen immediately to prevent reprocessing
-      if (unseenUids.length > 0) {
-        await client.messageFlagsAdd(unseenUids.join(','), ['\\Seen'], { uid: true })
-        console.log(`[email-poll] ${account.name}: Alle berichten als gelezen gemarkeerd`)
-      }
-
-      // Step 3: Fetch full source for each message individually (with per-message timeout)
-      const fetchedMessages: Array<{ uid: number; envelope: Record<string, unknown>; source: Buffer }> = []
-      for (const uid of unseenUids) {
-        try {
-          const fetched = await Promise.race([
-            client.fetchOne(uid, { envelope: true, source: true }, { uid: true }),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Timeout bij ophalen uid=${uid}`)), 30000)),
-          ])
-          console.log(`[email-poll] ${account.name}: uid=${uid} opgehaald (${((fetched as unknown as { source: Buffer }).source?.length || 0) / 1024 | 0}KB)`)
-          fetchedMessages.push({
-            uid,
-            envelope: (fetched as unknown as { envelope: Record<string, unknown> }).envelope,
-            source: (fetched as unknown as { source: Buffer }).source,
-          })
-        } catch (e) {
-          console.error(`[email-poll] ${account.name}: Overgeslagen uid=${uid}:`, e instanceof Error ? e.message : String(e))
-        }
-      }
-
+      // Mark them all as seen straight away to prevent reprocessing
+      await client.messageFlagsAdd(uids.join(','), ['\\Seen'], { uid: true })
+      for (const uid of uids) await fetchSource(mailbox, uid)
+    } finally {
       lock.release()
-      await client.logout()
-      console.log(`[email-poll] ${account.name}: IMAP gesloten, ${fetchedMessages.length} berichten verwerken...`)
-
-      // Step 4: Process messages AFTER closing the IMAP connection
-      for (const msg of fetchedMessages) {
-        try {
-          await processIncomingEmail(msg, htmlToText, account)
-        } catch (e) {
-          console.error(`[email-poll] Fout bij verwerken email uid=${msg.uid}:`, e instanceof Error ? e.message : String(e))
-          log('error', 'systeem', 'Fout bij verwerken email', {
-            error: e instanceof Error ? e.message : String(e),
-            uid: msg.uid,
-            account: account.name,
-          })
-        }
-      }
-      saveUidPosition()
-    } catch (e) {
-      lock.release()
-      throw e
     }
+  }
+
+  // The reply folder (usually the inbox): only new mail of a conversation the app already has,
+  // e.g. a customer answering to another address of ours. Opened read-only: nothing there is
+  // marked read or changed, so the rest of the inbox stays as it was.
+  const collectReplies = async (mailbox: string) => {
+    const lock = await client.getMailboxLock(mailbox, { readOnly: true })
+    try {
+      const state = readMailboxState(account.id, mailbox)
+      const box = client.mailbox || null
+      const uidValidity = String((box && box.uidValidity) ?? '')
+      const plan = uidPlan({ lastUid: state?.last_uid ?? null, uidValidity: state?.uid_validity ?? null }, { uidValidity, uidNext: Number(box && box.uidNext) })
+      const candidates: Array<{ uid: number; envelope: Record<string, unknown>; references: string }> = []
+      if (plan.fetchAfter != null) {
+        for await (const msg of client.fetch(`${plan.fetchAfter + 1}:*`, { uid: true, envelope: true, headers: ['references'] }, { uid: true })) {
+          if (msg.uid <= plan.fetchAfter) continue // n:* always returns the newest message
+          candidates.push({ uid: msg.uid, envelope: msg.envelope as unknown as Record<string, unknown>, references: msg.headers ? msg.headers.toString() : '' })
+        }
+      }
+      const nextLastUid = plan.lastUid == null ? null : Math.max(plan.lastUid, ...candidates.map(c => c.uid))
+      savePositions.push(() => saveMailboxState(account.id, mailbox, nextLastUid, uidValidity, state?.since ?? dbNow()))
+      const ours = ourEmailAddresses()
+      const replies = candidates.filter(c => belongsToConversation(c.envelope, c.references, ours))
+      console.log(`[email-poll] ${account.name} · ${mailbox} (antwoorden): ${candidates.length} nieuw, ${replies.length} van een bekend gesprek`)
+      for (const r of replies) await fetchSource(mailbox, r.uid)
+    } finally {
+      lock.release()
+    }
+  }
+
+  try {
+    console.log(`[email-poll] ${account.name}: Verbinden met IMAP...`)
+    await client.connect()
+    const labels = parseMailboxes(account.imap_mailbox)
+    // One folder that fails (e.g. a typo in its name) must not stop the others
+    for (const mailbox of labels) {
+      try {
+        await collectFromLabel(mailbox)
+      } catch (e) {
+        log('error', 'systeem', `Map "${mailbox}" ophalen mislukt (${account.name})`, { error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    const replyBox = account.reply_mailbox?.trim()
+    if (replyBox && !labels.includes(replyBox)) {
+      try {
+        await collectReplies(replyBox)
+      } catch (e) {
+        log('error', 'systeem', `Antwoordmap "${replyBox}" ophalen mislukt (${account.name})`, { error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    await client.logout()
+    console.log(`[email-poll] ${account.name}: IMAP gesloten, ${fetched.length} berichten verwerken...`)
+
+    // Process AFTER closing the IMAP connection
+    for (const msg of fetched) {
+      try {
+        await processIncomingEmail(msg, htmlToText, account)
+      } catch (e) {
+        console.error(`[email-poll] Fout bij verwerken email uid=${msg.uid}:`, e instanceof Error ? e.message : String(e))
+        log('error', 'systeem', 'Fout bij verwerken email', {
+          error: e instanceof Error ? e.message : String(e),
+          uid: msg.uid,
+          account: account.name,
+        })
+      }
+    }
+    for (const save of savePositions) save()
   } catch (e) {
     log('error', 'systeem', `IMAP verbinding mislukt (${account.name})`, { error: e instanceof Error ? e.message : String(e) })
     try { await client.logout() } catch {}
   }
+}
+
+/** Now as SQLite stores it (UTC, 'YYYY-MM-DD HH:MM:SS'). */
+function dbNow(): string {
+  return new Date().toISOString().replace('T', ' ').slice(0, 19)
+}
+
+function readMailboxState(accountId: number, mailbox: string) {
+  return getDb().prepare('SELECT last_uid, uid_validity, since FROM email_mailbox_state WHERE account_id = ? AND mailbox = ?')
+    .get(accountId, mailbox) as { last_uid: number | null; uid_validity: string | null; since: string | null } | undefined
+}
+
+function saveMailboxState(accountId: number, mailbox: string, lastUid: number | null, uidValidity: string, since: string) {
+  getDb().prepare(`
+    INSERT INTO email_mailbox_state (account_id, mailbox, last_uid, uid_validity, since) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(account_id, mailbox) DO UPDATE SET
+      last_uid = COALESCE(excluded.last_uid, email_mailbox_state.last_uid),
+      uid_validity = excluded.uid_validity,
+      since = COALESCE(email_mailbox_state.since, excluded.since)
+  `).run(accountId, mailbox, lastUid, uidValidity, since)
+}
+
+/** Every address of ours (all accounts): mail from them is not a customer's. */
+function ourEmailAddresses(): Set<string> {
+  return new Set(getEmailAccounts().flatMap(a => [a.imap_user.toLowerCase(), a.smtp_user.toLowerCase()]))
+}
+
+/**
+ * A mail in the reply folder belongs to the app when it answers mail the app has (In-Reply-To
+ * or References), or comes from a customer the app already has a conversation with.
+ */
+function belongsToConversation(envelope: Record<string, unknown>, references: string, ours: Set<string>): boolean {
+  const env = envelope as { from?: Array<{ address?: string; name?: string }>; replyTo?: Array<{ address?: string; name?: string }>; inReplyTo?: string }
+  if (isOwnMail(env, ours)) return false
+  const db = getDb()
+  const ids = referencedIds(env.inReplyTo, references).slice(0, 50)
+  if (ids.length) {
+    const hit = db.prepare(`SELECT 1 FROM messages WHERE email_message_id IN (${ids.map(() => '?').join(',')}) LIMIT 1`).get(...ids)
+    if (hit) return true
+  }
+  const customer = resolveCustomer(env, ours).address
+  return !!customer && !!db.prepare('SELECT 1 FROM conversations WHERE customer_email = ? LIMIT 1').get(customer)
 }
 
 async function processIncomingEmail(
@@ -593,18 +671,19 @@ async function processIncomingEmail(
     }
   }
 
-  // Skip emails from ourselves (any of our accounts)
-  const allAccounts = getEmailAccounts()
-  const ourAddresses = new Set(allAccounts.flatMap(a => [a.imap_user.toLowerCase(), a.smtp_user.toLowerCase()]))
-  if (ourAddresses.has(fromAddr)) {
+  // Skip mail we sent ourselves (any of our accounts). Website-form mail can come from our own
+  // address too, with the customer in Reply-To: that one is the customer's.
+  const ourAddresses = ourEmailAddresses()
+  const env = envelope as { from?: Array<{ address?: string; name?: string }>; replyTo?: Array<{ address?: string; name?: string }> }
+  if (isOwnMail(env, ourAddresses)) {
     console.log(`[email-poll] Overgeslagen: eigen adres ${fromAddr}`)
     return
   }
 
   // Website-form mail comes from the site address with the customer in Reply-To
-  const customer = resolveCustomer(envelope as { from?: Array<{ address?: string; name?: string }>; replyTo?: Array<{ address?: string; name?: string }> }, ourAddresses)
+  const customer = resolveCustomer(env, ourAddresses)
   const customerAddr = customer.address
-  const customerName = customer.name
+  let customerName = customer.name
   if (customerAddr !== fromAddr) console.log(`[email-poll] Klant via Reply-To: ${customerAddr} (afzender ${fromAddr})`)
 
   // Parse body from raw source
@@ -631,6 +710,9 @@ async function processIncomingEmail(
   body = stripQuotedText(body)
   // Limit body size for translation
   if (body.length > 5000) body = body.slice(0, 5000) + '\n...(ingekort)'
+
+  // A form mail names the customer only in its text ("Return request received from …")
+  if (!customerName && customerAddr !== fromAddr) customerName = formCustomerName(subject, body)
 
   // Extract and save attachments
   const attachmentsMeta: Array<{ id: string; filename: string; size: number; contentType: string; allowed: boolean }> = []

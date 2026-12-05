@@ -24,6 +24,14 @@ export function resolveCustomer(
 }
 
 /**
+ * Mail we sent ourselves: its customer would be one of our own addresses. A website form
+ * mail that comes from our address with the customer in Reply-To is the customer's.
+ */
+export function isOwnMail(envelope: { from?: Address[]; replyTo?: Address[] }, ourAddresses: Set<string>): boolean {
+  return ourAddresses.has(resolveCustomer(envelope, ourAddresses).address)
+}
+
+/**
  * For messages already stored under the wrong conversation (e.g. form mail grouped
  * under the site address), work out which customer each one belongs to. Messages
  * whose original mail can't be found, or that already sit with the right customer,

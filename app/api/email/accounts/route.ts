@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { sanitizeSignature } from '@/lib/email-signature'
 import { hasStepUp, stepUpRequired } from '@/lib/session'
+import { parseMailboxes } from '@/lib/mailboxes'
 
 const SENSITIVE_FIELDS = ['imap_password', 'smtp_password']
 // Changing where the stored password is sent needs a fresh confirmation: otherwise a
@@ -27,7 +28,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   if (!(await hasStepUp(req))) return stepUpRequired()
   const body = await req.json()
-  const { name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html } = body
+  const { name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, reply_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html } = body
 
   if (!name || !imap_user || !imap_password || !smtp_user || !smtp_password) {
     return NextResponse.json({ error: 'Verplichte velden ontbreken' }, { status: 400 })
@@ -35,15 +36,16 @@ export async function POST(req: NextRequest) {
 
   const db = getDb()
   const result = db.prepare(`
-    INSERT INTO email_accounts (name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html, poll_since)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO email_accounts (name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, reply_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html, poll_since)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
   `).run(
     name,
     imap_host || 'imap.gmail.com',
     imap_port || 993,
     imap_user,
     imap_password,
-    imap_mailbox?.trim() || 'INBOX',
+    parseMailboxes(imap_mailbox).join(', '),
+    typeof reply_mailbox === 'string' && reply_mailbox.trim() ? reply_mailbox.trim() : null,
     smtp_host || 'smtp.gmail.com',
     smtp_port || 587,
     smtp_user,
@@ -65,21 +67,25 @@ export async function PUT(req: NextRequest) {
   const current = db.prepare('SELECT * FROM email_accounts WHERE id = ?').get(id) as Record<string, unknown> & { imap_mailbox: string } | undefined
   const serverChanged = !!current && SERVER_FIELDS.some(f => fields[f] !== undefined && String(fields[f]) !== String(current[f]))
   if (serverChanged && !(await hasStepUp(req))) return stepUpRequired()
-  const allowed = ['name', 'enabled', 'imap_host', 'imap_port', 'imap_user', 'imap_password', 'imap_mailbox', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'from_name', 'signature_html']
+  const allowed = ['name', 'enabled', 'imap_host', 'imap_port', 'imap_user', 'imap_password', 'imap_mailbox', 'reply_mailbox', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'from_name', 'signature_html']
 
   for (const key of allowed) {
     if (fields[key] !== undefined) {
       // Don't overwrite password with masked placeholder
       if (fields[key] === '••••••••') continue
-      if (key === 'imap_mailbox') fields[key] = String(fields[key]).trim() || 'INBOX'
+      if (key === 'imap_mailbox') fields[key] = parseMailboxes(String(fields[key])).join(', ')
+      if (key === 'reply_mailbox') fields[key] = String(fields[key] ?? '').trim() || null
       if (key === 'signature_html') fields[key] = fields[key] ? sanitizeSignature(String(fields[key])) || null : null
       db.prepare(`UPDATE email_accounts SET ${key} = ? WHERE id = ?`).run(fields[key], id)
     }
   }
 
-  // Pointing an account at another mailbox starts fresh: its existing unread mail is not imported.
-  if (current && fields.imap_mailbox !== undefined && (String(fields.imap_mailbox).trim() || 'INBOX') !== current.imap_mailbox) {
-    db.prepare('UPDATE email_accounts SET poll_since = CURRENT_TIMESTAMP, last_uid = NULL, uid_validity = NULL WHERE id = ?').run(id)
+  // A folder taken out forgets its position: added again later, it starts fresh (its existing
+  // mail is not imported). A newly added folder starts fresh by itself.
+  const saved = db.prepare('SELECT imap_mailbox, reply_mailbox FROM email_accounts WHERE id = ?').get(id) as { imap_mailbox: string; reply_mailbox: string | null } | undefined
+  if (saved) {
+    const keep = [...parseMailboxes(saved.imap_mailbox), ...(saved.reply_mailbox ? [saved.reply_mailbox] : [])]
+    db.prepare(`DELETE FROM email_mailbox_state WHERE account_id = ? AND mailbox NOT IN (${keep.map(() => '?').join(',')})`).run(id, ...keep)
   }
 
   return NextResponse.json({ ok: true })
@@ -91,5 +97,6 @@ export async function DELETE(req: NextRequest) {
 
   const db = getDb()
   db.prepare('DELETE FROM email_accounts WHERE id = ?').run(id)
+  db.prepare('DELETE FROM email_mailbox_state WHERE account_id = ?').run(id)
   return NextResponse.json({ ok: true })
 }

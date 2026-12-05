@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveCustomer } from '../lib/email-sender.ts'
+import { resolveCustomer, isOwnMail } from '../lib/email-sender.ts'
 
 const ours = new Set(['ruben@speedropeshop.com'])
 
@@ -39,4 +39,12 @@ test('a Reply-To pointing at one of our own addresses is ignored', () => {
     }, ours),
     { address: 'klant@x.com', name: 'Klant' },
   )
+})
+
+test('mail sent by us is ours, but a form mail from our address with the customer in Reply-To is the customer\'s', () => {
+  const ours = new Set(['ruben@speedropeshop.com', 'help@speedropeshop.com'])
+  assert.equal(isOwnMail({ from: [{ address: 'ruben@speedropeshop.com' }] }, ours), true)
+  assert.equal(isOwnMail({ from: [{ address: 'ruben@speedropeshop.com' }], replyTo: [{ address: 'help@speedropeshop.com' }] }, ours), true)
+  assert.equal(isOwnMail({ from: [{ address: 'ruben@speedropeshop.com', name: 'Speed Rope Shop' }], replyTo: [{ address: 'l.ortler@gmx.de' }] }, ours), false)
+  assert.equal(isOwnMail({ from: [{ address: 'stholz@gmx.de' }] }, ours), false)
 })

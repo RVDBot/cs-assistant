@@ -381,6 +381,33 @@ function initSchema(db: Database.Database) {
   // already read (dragged into the label). NULL: the next poll only notes the position.
   try { db.exec(`ALTER TABLE email_accounts ADD COLUMN last_uid INTEGER`) } catch {}
   try { db.exec(`ALTER TABLE email_accounts ADD COLUMN uid_validity TEXT`) } catch {}
+  // An account may poll several folders (e.g. two Proton labels); each keeps its own position.
+  // since: only unread mail that arrived after it is taken, so a newly added folder starts fresh.
+  // The first time, the folder the account already polled carries its position over.
+  const hadMailboxState = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'email_mailbox_state'`).get()
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS email_mailbox_state (
+      account_id INTEGER NOT NULL,
+      mailbox TEXT NOT NULL,
+      last_uid INTEGER,
+      uid_validity TEXT,
+      since DATETIME,
+      PRIMARY KEY (account_id, mailbox)
+    )
+  `)
+  if (!hadMailboxState) {
+    db.exec(`
+      INSERT OR IGNORE INTO email_mailbox_state (account_id, mailbox, last_uid, uid_validity, since)
+      SELECT id, imap_mailbox, last_uid, uid_validity, poll_since FROM email_accounts
+    `)
+  }
+  // Folder where replies from customers land without the label (e.g. sent to another address of
+  // ours): only mail of a known conversation is taken from it, and nothing there is marked read.
+  // Accounts that poll a label get the inbox for this straight away.
+  try {
+    db.exec(`ALTER TABLE email_accounts ADD COLUMN reply_mailbox TEXT`)
+    db.exec(`UPDATE email_accounts SET reply_mailbox = 'INBOX' WHERE imap_mailbox != 'INBOX'`)
+  } catch {}
 
   // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
   db.exec(`
@@ -452,6 +479,8 @@ export interface EmailAccount {
   last_uid: number | null
   uid_validity: string | null
   poll_since: string | null
+  /** Folder for customer replies without the label; only known conversations are taken. NULL: off */
+  reply_mailbox: string | null
   signature_html: string | null
   smtp_host: string
   smtp_port: number

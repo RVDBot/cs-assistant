@@ -2,12 +2,13 @@
 
 import Sheet from './Sheet'
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, Loader2, RefreshCw } from 'lucide-react'
+import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive } from 'lucide-react'
 import { formatDate, getLanguageName, formatPhone, formatContactName } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
 import TodoList from '@/components/TodoList'
 import { usePullToRefresh } from '@/components/usePullToRefresh'
+import IosSpinner from '@/components/IosSpinner'
 import { PULL_TRIGGER } from '@/lib/pull-refresh'
 
 interface Conversation {
@@ -105,7 +106,8 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
     window.dispatchEvent(new Event('todos-changed'))
     await Promise.all([load(), minimum])
   }, [load])
-  const { pull, dragging, refreshing } = usePullToRefresh(scrollRef, refresh)
+  const { pull, dragging, armed, refreshing } = usePullToRefresh(scrollRef, refresh)
+  const settle = dragging ? '' : 'transition-[transform,opacity] duration-300 ease-out'
 
   const filtered = conversations.filter(c => {
     const q = search.toLowerCase()
@@ -212,22 +214,16 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
       </div>
 
       {/* Conversations */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto overscroll-y-none min-h-0">
+      <div ref={scrollRef} className="relative flex-1 overflow-y-auto overscroll-y-none min-h-0">
+        {/* Pull to refresh, as on iOS: the list comes down and the spinner sits in the gap above it */}
+        <span className="sr-only" role="status">{refreshing ? 'Verversen…' : ''}</span>
         <div
-          role="status"
-          aria-live="polite"
-          className={`flex items-end justify-center overflow-hidden ${dragging ? '' : 'transition-[height] duration-200 ease-out'}`}
-          style={{ height: pull }}
+          className={`pointer-events-none absolute inset-x-0 top-0 flex justify-center text-text-tertiary ${settle}`}
+          style={{ transform: `translateY(${Math.min(pull, PULL_TRIGGER) / 2 - 14}px)`, opacity: pull > 0 ? 1 : 0 }}
         >
-          {pull > 0 && (
-            <div className="flex items-center gap-2 pb-3 text-xs text-text-tertiary">
-              {refreshing
-                ? <Loader2 className="w-4 h-4 animate-spin" />
-                : <RefreshCw className="w-4 h-4" style={{ transform: `rotate(${pull * 4}deg)` }} />}
-              {refreshing ? 'Mail ophalen…' : pull >= PULL_TRIGGER ? 'Loslaten om te verversen' : 'Trek omlaag om te verversen'}
-            </div>
-          )}
+          <IosSpinner progress={pull / PULL_TRIGGER} spinning={armed || refreshing} />
         </div>
+        <div className={`relative bg-surface-1 ${settle}`} style={{ transform: pull > 0 ? `translateY(${pull}px)` : undefined }}>
         {!showArchived && !search && <TodoList onSelect={onSelect} />}
         {loading && (
           <div className="flex items-center justify-center h-20 text-text-tertiary text-sm">Laden...</div>
@@ -271,6 +267,7 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
             </div>
           </button>
         ))}
+        </div>
       </div>
     </div>
   )

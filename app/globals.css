@@ -109,3 +109,12 @@ body {
 @media (hover: none) {
   .touch-visible { opacity: 1 !important; }
 }
+
+/* iOS activity indicator (components/IosSpinner.tsx): a bright head runs round, the bars behind it fade */
+@keyframes ios-spinner-fade {
+  from { opacity: 1; }
+  to { opacity: 0.25; }
+}
+.ios-spinner-bar {
+  animation: ios-spinner-fade 0.8s linear infinite;
+}

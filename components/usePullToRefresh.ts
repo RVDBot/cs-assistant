@@ -7,13 +7,15 @@ import { pullOffset, wheelStep, PULL_TRIGGER, WHEEL_GESTURE_GAP, WHEEL_IDLE, typ
 /**
  * Pull down at the top of a scroll box to refresh: with a finger on a touch screen, or by
  * scrolling up further at the top with a trackpad or mouse wheel. Returns how far the box
- * is pulled down, whether the finger is still on it, and whether a refresh is running.
+ * is pulled down, whether the finger is still on it, whether it was pulled far enough to
+ * refresh on letting go (as on iOS, the spinner turns from then on) and whether a refresh runs.
  * The box should have `overscroll-y-none`, so the phone's own bounce does not take the pull.
  */
 export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRefresh: () => Promise<void>) {
   const [pull, setPull] = useState(0)
   const [dragging, setDragging] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [armed, setArmed] = useState(false)
   const refreshRef = useRef(onRefresh)
   refreshRef.current = onRefresh
 
@@ -23,11 +25,12 @@ export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRef
     let start: { x: number; y: number } | null = null
     let axis: 'x' | 'y' | null = null
     let offset = 0
+    let reached = false
     let busy = false
     let wheel: WheelPull = WHEEL_IDLE
     let wheelSettle: ReturnType<typeof setTimeout> | null = null
 
-    const reset = () => { start = null; axis = null; offset = 0; setDragging(false) }
+    const reset = () => { start = null; axis = null; offset = 0; reached = false; setDragging(false); setArmed(false) }
 
     const refresh = async () => {
       busy = true
@@ -38,8 +41,9 @@ export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRef
         await refreshRef.current()
       } finally {
         busy = false
-        setRefreshing(false)
         setPull(0)
+        // The spinner keeps turning while the list slides back up (300 ms) and fades out
+        setTimeout(() => setRefreshing(false), 300)
       }
     }
 
@@ -64,12 +68,14 @@ export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRef
       offset = pullOffset(dy)
       if (e.cancelable) e.preventDefault()
       setPull(offset)
+      // Once far enough it refreshes on letting go, also when pulled back up a little
+      if (!reached && offset >= PULL_TRIGGER) { reached = true; setArmed(true) }
     }
     const onEnd = async () => {
       if (!start) return
-      const pulled = axis === 'y' ? offset : 0
+      const go = axis === 'y' && reached
       reset()
-      if (pulled < PULL_TRIGGER) { setPull(0); return }
+      if (!go) { setPull(0); return }
       await refresh()
     }
     const onCancel = () => { if (start) { reset(); setPull(0) } }
@@ -107,5 +113,5 @@ export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRef
     }
   }, [scrollRef])
 
-  return { pull, dragging, refreshing }
+  return { pull, dragging, armed, refreshing }
 }

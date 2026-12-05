@@ -798,7 +798,7 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                                   </button>
                                 </div>
                               </div>
-                              <p className="text-text-tertiary text-xs">{acc.imap_user}{acc.imap_mailbox && acc.imap_mailbox !== 'INBOX' ? ` · ${acc.imap_mailbox}` : ''}</p>
+                              <p className="text-text-tertiary text-xs">{acc.imap_user}{acc.imap_mailbox && acc.imap_mailbox !== 'INBOX' ? ` · ${acc.imap_mailbox}` : ''}{acc.reply_mailbox ? ` · antwoorden uit ${acc.reply_mailbox}` : ''}</p>
                               <div className="flex items-center gap-2 flex-wrap">
                                 <button
                                   onClick={async () => {

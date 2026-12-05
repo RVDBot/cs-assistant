@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { dragAxis } from '@/lib/carousel'
-import { pullOffset, PULL_TRIGGER } from '@/lib/pull-refresh'
+import { pullOffset, wheelStep, PULL_TRIGGER, WHEEL_GESTURE_GAP, WHEEL_IDLE, type WheelPull } from '@/lib/pull-refresh'
 
 /**
- * Pull down at the top of a scroll box to refresh (touch screens). Returns how far the box
+ * Pull down at the top of a scroll box to refresh: with a finger on a touch screen, or by
+ * scrolling up further at the top with a trackpad or mouse wheel. Returns how far the box
  * is pulled down, whether the finger is still on it, and whether a refresh is running.
  * The box should have `overscroll-y-none`, so the phone's own bounce does not take the pull.
  */
@@ -23,8 +24,24 @@ export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRef
     let axis: 'x' | 'y' | null = null
     let offset = 0
     let busy = false
+    let wheel: WheelPull = WHEEL_IDLE
+    let wheelSettle: ReturnType<typeof setTimeout> | null = null
 
     const reset = () => { start = null; axis = null; offset = 0; setDragging(false) }
+
+    const refresh = async () => {
+      busy = true
+      setDragging(false)
+      setRefreshing(true)
+      setPull(PULL_TRIGGER)
+      try {
+        await refreshRef.current()
+      } finally {
+        busy = false
+        setRefreshing(false)
+        setPull(0)
+      }
+    }
 
     const onStart = (e: TouchEvent) => {
       if (busy || e.touches.length !== 1 || el.scrollTop > 0) { start = null; return }
@@ -53,24 +70,36 @@ export function usePullToRefresh(scrollRef: RefObject<HTMLElement | null>, onRef
       const pulled = axis === 'y' ? offset : 0
       reset()
       if (pulled < PULL_TRIGGER) { setPull(0); return }
-      busy = true
-      setRefreshing(true)
-      setPull(PULL_TRIGGER)
-      try {
-        await refreshRef.current()
-      } finally {
-        busy = false
-        setRefreshing(false)
-        setPull(0)
-      }
+      await refresh()
     }
     const onCancel = () => { if (start) { reset(); setPull(0) } }
+
+    // Trackpad or mouse wheel: no letting go, so it refreshes as soon as it is far enough
+    const onWheel = (e: WheelEvent) => {
+      const now = performance.now()
+      if (busy) { wheel = { ...WHEEL_IDLE, lastAt: now }; return } // the rest of this scroll is ignored
+      wheel = wheelStep(wheel, { now, deltaY: e.deltaY, atTop: el.scrollTop <= 0, deltaMode: e.deltaMode })
+      if (wheelSettle) { clearTimeout(wheelSettle); wheelSettle = null }
+      if (wheel.offset <= 0) { if (!start) setPull(0); return }
+      if (wheel.offset >= PULL_TRIGGER) {
+        wheel = { ...WHEEL_IDLE, lastAt: now }
+        void refresh()
+        return
+      }
+      setDragging(true)
+      setPull(wheel.offset)
+      // Not far enough and the scrolling stopped: spring back
+      wheelSettle = setTimeout(() => { wheel = WHEEL_IDLE; setDragging(false); setPull(0) }, WHEEL_GESTURE_GAP)
+    }
 
     el.addEventListener('touchstart', onStart, { passive: true })
     el.addEventListener('touchmove', onMove, { passive: false })
     el.addEventListener('touchend', onEnd)
     el.addEventListener('touchcancel', onCancel)
+    el.addEventListener('wheel', onWheel, { passive: true })
     return () => {
+      if (wheelSettle) clearTimeout(wheelSettle)
+      el.removeEventListener('wheel', onWheel)
       el.removeEventListener('touchstart', onStart)
       el.removeEventListener('touchmove', onMove)
       el.removeEventListener('touchend', onEnd)

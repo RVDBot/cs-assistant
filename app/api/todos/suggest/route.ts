@@ -4,6 +4,18 @@ import { suggestTodo } from '@/lib/claude'
 import { parseDbTime } from '@/lib/conversation-context'
 import { log } from '@/lib/logger'
 import { orderAddressForConversation } from '@/lib/todo-shipping'
+import { GET as findOrders } from '@/app/api/orders/route'
+
+/**
+ * Orders are linked to a conversation when "Bestellingen" is opened there. Not done yet:
+ * look them up the same way now (by email, phone and order numbers in the conversation),
+ * so the to-do gets the order's address. At most 15 s; without it the to-do just has no address.
+ */
+async function ensureOrdersLinked(conversationId: number): Promise<void> {
+  if (orderAddressForConversation(conversationId)) return
+  const lookup = findOrders(new NextRequest(`http://localhost/api/orders?conversation_id=${conversationId}`)).catch(() => null)
+  await Promise.race([lookup, new Promise(resolve => setTimeout(resolve, 15000))])
+}
 
 // AI proposal for a to-do, based on the whole conversation. Nothing is saved here:
 // the team member checks and confirms it first.
@@ -34,13 +46,16 @@ export async function POST(req: NextRequest) {
   const existing = (db.prepare('SELECT title FROM todos WHERE conversation_id = ? AND done = 0').all(conv.id) as { title: string }[]).map(r => r.title)
 
   try {
-    const result = await suggestTodo({
-      transcript,
-      customerName: conv.customer_name,
-      contact: [conv.customer_phone, conv.customer_email].filter(Boolean).join(', '),
-      existingTodos: existing,
-      conversationId: conv.id,
-    })
+    const [result] = await Promise.all([
+      suggestTodo({
+        transcript,
+        customerName: conv.customer_name,
+        contact: [conv.customer_phone, conv.customer_email].filter(Boolean).join(', '),
+        existingTodos: existing,
+        conversationId: conv.id,
+      }),
+      ensureOrdersLinked(conv.id),
+    ])
     // The order address is the fallback when the customer gave no address in the conversation
     const order = orderAddressForConversation(conv.id)
     return NextResponse.json({ ...result, order_address: order?.address ?? null, order_number: order?.orderNumber ?? null })

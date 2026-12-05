@@ -1,9 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Sparkles, Truck } from 'lucide-react'
+import { Check, Loader2, Printer, ShoppingCart, Sparkles, Truck } from 'lucide-react'
 import Sheet from './Sheet'
 import AddressFields from './AddressFields'
+import LabelSheet from './LabelSheet'
 import { addressProblem, LABEL_TEXT_MAX, type ShipAddress } from '@/lib/shipping'
 
 const EMPTY_ADDRESS: ShipAddress = { name: '', address_1: '', postcode: '', city: '', country: 'NL' }
@@ -14,14 +15,18 @@ export function announceTodosChanged() {
 }
 
 // AI reads the whole conversation and proposes a to-do; the team member can adjust it
-// and adds it to the list with OK.
+// and adds it to the list with OK. A shipment can also be handled straight away: make the
+// WooCommerce order or print the label, and the to-do goes to the archive instead of the list.
 export default function TodoSheet({ conversationId, onClose }: { conversationId: number; onClose: () => void }) {
   const [loading, setLoading] = useState(true)
   const [found, setFound] = useState(true)
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState<null | 'save' | 'order' | 'label'>(null)
+  // Handled straight away: the label window for this to-do, or the order that was made
+  const [labelFor, setLabelFor] = useState<number | null>(null)
+  const [orderMade, setOrderMade] = useState<{ number: string | null; url: string } | null>(null)
   const [ship, setShip] = useState(false)
   const [product, setProduct] = useState('')
   const [address, setAddress] = useState<ShipAddress>(EMPTY_ADDRESS)
@@ -62,22 +67,89 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
     return () => { cancelled = true }
   }, [conversationId])
 
+  const payload = () => ({ conversation_id: conversationId, title, details, ship, ship_product: ship ? product : '', ship_address: ship ? address : null })
+
+  async function post(body: object): Promise<{ id: number; admin_url?: string; number?: string | null }> {
+    const res = await fetch('/api/todos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(data.error || 'Opslaan mislukt')
+    return data
+  }
+
   async function save() {
-    if (!title.trim()) return
-    setSaving(true)
+    if (!title.trim() || busy) return
+    setBusy('save')
+    setError(null)
     try {
-      const res = await fetch('/api/todos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversation_id: conversationId, title, details, ship, ship_product: ship ? product : '', ship_address: ship ? address : null }),
-      })
-      if (!res.ok) throw new Error((await res.json()).error || 'Opslaan mislukt')
+      await post(payload())
       announceTodosChanged()
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Opslaan mislukt')
-      setSaving(false)
+      setBusy(null)
     }
+  }
+
+  // The order straight away: made with the address and customer details, then WooCommerce opens
+  // to add the product. The to-do goes to the archive with it; if the order fails nothing is kept.
+  async function orderNow() {
+    if (!title.trim() || busy || addressProblem(address)) return
+    // Opened on the tap itself, so a pop-up blocker lets it through; the order follows
+    const win = window.open('', '_blank')
+    try { win?.document.write('<p style="font-family:sans-serif;padding:24px">Bestelling wordt aangemaakt…</p>') } catch {}
+    setBusy('order')
+    setError(null)
+    try {
+      const data = await post({ ...payload(), then: 'order' })
+      announceTodosChanged()
+      if (win && !win.closed && data.admin_url) {
+        win.location.href = data.admin_url
+        onClose()
+      } else {
+        setOrderMade({ number: data.number ?? null, url: data.admin_url || '' })
+      }
+    } catch (e) {
+      win?.close()
+      setError(e instanceof Error ? e.message : 'Bestelling aanmaken mislukt')
+      setBusy(null)
+    }
+  }
+
+  // The label straight away: the to-do is kept and the label window opens for just this one;
+  // printing there sends it to the archive. Closed without printing, it stays on the list.
+  async function labelNow() {
+    if (!title.trim() || busy) return
+    setBusy('label')
+    setError(null)
+    try {
+      const { id } = await post(payload())
+      announceTodosChanged()
+      setLabelFor(id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Opslaan mislukt')
+      setBusy(null)
+    }
+  }
+
+  if (labelFor) return <LabelSheet only={labelFor} finishOnPrint onClose={() => { announceTodosChanged(); onClose() }} />
+
+  if (orderMade) {
+    return (
+      <Sheet onClose={onClose} desktopWidth="md:w-[480px]">
+        <div className="px-5 pt-4 pb-6 flex flex-col items-center gap-4 text-center">
+          <span className="w-12 h-12 rounded-full bg-success/10 flex items-center justify-center">
+            <Check className="w-6 h-6 text-success" />
+          </span>
+          <p className="text-text-primary text-sm">
+            Bestelling{orderMade.number ? ` #${orderMade.number}` : ''} staat klaar. Voeg het product toe in WooCommerce en sla hem op.
+          </p>
+          <a href={orderMade.url} target="_blank" rel="noopener noreferrer" onClick={onClose} className="h-12 px-6 rounded-xl bg-accent text-white font-medium flex items-center gap-2">
+            <ShoppingCart className="w-4 h-4" /> Openen in WooCommerce
+          </a>
+          <button type="button" onClick={onClose} className="h-11 px-6 text-text-secondary text-sm">Sluiten</button>
+        </div>
+      </Sheet>
+    )
   }
 
   return (
@@ -142,12 +214,38 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
           </>
         )}
 
+        {ship && !loading && (
+          <div className="space-y-2">
+            <p className="text-text-tertiary text-xs">Meteen afhandelen? Dan komt de to-do direct in het archief.</p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={orderNow}
+                disabled={!!busy || !title.trim() || !!addressProblem(address)}
+                title={addressProblem(address) || 'Nieuwe bestelling in WooCommerce, met dit adres'}
+                className="h-12 rounded-xl bg-accent-subtle text-accent text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {busy === 'order' ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShoppingCart className="w-4 h-4" />} Bestelling aanmaken
+              </button>
+              <button
+                type="button"
+                onClick={labelNow}
+                disabled={!!busy || !title.trim()}
+                title="Label via MyParcel"
+                className="h-12 rounded-xl bg-accent-subtle text-accent text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {busy === 'label' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Label printen
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-3">
           <button type="button" onClick={onClose} className="flex-1 h-12 rounded-xl text-text-primary bg-surface-2 font-medium">
             Annuleren
           </button>
-          <button type="submit" disabled={loading || saving || !title.trim()} className="flex-1 h-12 rounded-xl bg-accent text-white font-medium disabled:opacity-50">
-            {saving ? 'Toevoegen…' : 'OK'}
+          <button type="submit" disabled={loading || !!busy || !title.trim()} className="flex-1 h-12 rounded-xl bg-accent text-white font-medium disabled:opacity-50">
+            {busy === 'save' ? 'Toevoegen…' : ship ? 'Als to-do bewaren' : 'OK'}
           </button>
         </div>
       </form>

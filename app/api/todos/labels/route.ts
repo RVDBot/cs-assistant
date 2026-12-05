@@ -48,7 +48,7 @@ export async function GET() {
 // Creates the labels for the chosen to-do's in one MyParcel request and gives the address
 // of the one A4 PDF. The address used is stored on each to-do, together with the label.
 export async function POST(req: NextRequest) {
-  const body = await req.json().catch(() => null) as { items?: unknown; start?: unknown } | null
+  const body = await req.json().catch(() => null) as { items?: unknown; start?: unknown; done?: unknown } | null
   const rawItems = Array.isArray(body?.items) ? body.items : []
   if (!rawItems.length) return NextResponse.json({ error: 'Geen to-do’s gekozen' }, { status: 400 })
   if (rawItems.length > 100) return NextResponse.json({ error: 'Maximaal 100 labels tegelijk' }, { status: 400 })
@@ -77,10 +77,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 500 })
   }
 
+  // done: the to-do was handled straight away (label printed from the to-do window), so it goes to the archive
+  const finish = body?.done === true
   const save = db.prepare(`
-    UPDATE todos SET ship = 1, ship_address = ?, ship_product = ?, label_shipment_id = ?, label_printed_at = CURRENT_TIMESTAMP WHERE id = ?
+    UPDATE todos SET ship = 1, ship_address = ?, ship_product = ?, label_shipment_id = ?, label_printed_at = CURRENT_TIMESTAMP,
+      done = CASE WHEN ? THEN 1 ELSE done END, done_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE done_at END
+    WHERE id = ?
   `)
-  db.transaction(() => items.forEach((item, i) => save.run(JSON.stringify(item.address), item.product || null, ids[i], item.id)))()
+  db.transaction(() => items.forEach((item, i) => save.run(JSON.stringify(item.address), item.product || null, ids[i], finish ? 1 : 0, finish ? 1 : 0, item.id)))()
 
   return NextResponse.json({ pdf_url: labelPdfPath(ids, start), shipment_ids: ids })
 }

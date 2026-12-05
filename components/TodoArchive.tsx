@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { History, RotateCcw, Trash2 } from 'lucide-react'
+import { History, Printer, RotateCcw, ShoppingCart, Trash2 } from 'lucide-react'
 import Sheet from './Sheet'
 import { announceTodosChanged } from './TodoSheet'
 import { formatContactName, formatDate } from '@/lib/utils'
@@ -15,6 +15,9 @@ interface DoneTodo {
   customer_name: string | null
   customer_phone: string | null
   customer_email: string | null
+  wc_order_number: string | null
+  order_url: string | null
+  label_url: string | null
 }
 
 // Finished to-do's, newest first. Can be put back on the list or deleted for good.
@@ -72,10 +75,11 @@ export default function TodoArchive({ onClose, onSelect }: { onClose: () => void
             const who = t.conversation_id ? formatContactName(t.customer_name, t.customer_phone || '', t.customer_email) : null
             return (
               <li key={t.id} className="flex items-start border-b border-border/40 last:border-0">
+                <div className="flex-1 min-w-0">
                 <button
                   onClick={() => { if (t.conversation_id) { onSelect(t.conversation_id); onClose() } }}
                   disabled={!t.conversation_id}
-                  className="flex-1 min-w-0 text-left pl-5 py-3"
+                  className={`w-full text-left pl-5 pt-3 ${t.order_url || t.label_url ? 'pb-1' : 'pb-3'}`}
                 >
                   <div className="text-sm text-text-secondary">{t.title}</div>
                   {t.details && <div className="text-xs text-text-tertiary whitespace-pre-line line-clamp-2">{t.details}</div>}
@@ -85,6 +89,22 @@ export default function TodoArchive({ onClose, onSelect }: { onClose: () => void
                     {t.done_at && <span className="shrink-0">afgerond {formatDate(t.done_at.replace(' ', 'T') + 'Z').toLowerCase()}</span>}
                   </div>
                 </button>
+                {/* What was sent: the WooCommerce order or the MyParcel label */}
+                {(t.order_url || t.label_url) && (
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 pl-5 pb-3 text-xs">
+                    {t.order_url && (
+                      <a href={t.order_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-success hover:underline">
+                        <ShoppingCart className="w-3.5 h-3.5" /> Bestelling{t.wc_order_number ? ` #${t.wc_order_number}` : ''}
+                      </a>
+                    )}
+                    {t.label_url && (
+                      <a href={t.label_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
+                        <Printer className="w-3.5 h-3.5" /> Label
+                      </a>
+                    )}
+                  </div>
+                )}
+                </div>
                 <button onClick={() => restore(t.id)} aria-label="Terugzetten" title="Terugzetten op de lijst" className="w-11 h-11 mt-1 shrink-0 flex items-center justify-center text-text-tertiary hover:text-accent">
                   <RotateCcw className="w-4 h-4" />
                 </button>

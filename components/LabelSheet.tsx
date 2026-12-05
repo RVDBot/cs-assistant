@@ -40,7 +40,8 @@ function printedOn(value: string): string {
 
 // Shipping to-do's with address and package type; the chosen ones become MyParcel labels
 // in one go, as one A4 PDF (4 per sheet). `only` = opened from one to-do's own button.
-export default function LabelSheet({ only, onClose }: { only?: number; onClose: () => void }) {
+// `finishOnPrint`: handled straight away from the to-do window, so printing sends it to the archive.
+export default function LabelSheet({ only, finishOnPrint = false, onClose }: { only?: number; finishOnPrint?: boolean; onClose: () => void }) {
   const [todos, setTodos] = useState<LabelTodo[]>([])
   const [loading, setLoading] = useState(true)
   const [checked, setChecked] = useState<Set<number>>(new Set())
@@ -112,6 +113,7 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
         body: JSON.stringify({
           items: ready.map(t => ({ id: t.id, address: addresses[t.id], package_type: types[t.id], product: products[t.id] })),
           start,
+          done: finishOnPrint,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -139,7 +141,9 @@ export default function LabelSheet({ only, onClose }: { only?: number; onClose: 
           <span className="w-12 h-12 rounded-full bg-success/10 flex items-center justify-center">
             <Check className="w-6 h-6 text-success" />
           </span>
-          <p className="text-text-primary text-sm">Labels aangemaakt in MyParcel.</p>
+          <p className="text-text-primary text-sm">
+            {finishOnPrint ? 'Label aangemaakt in MyParcel. De to-do staat in het archief.' : 'Labels aangemaakt in MyParcel.'}
+          </p>
           <a href={pdfUrl} target="_blank" rel="noopener noreferrer" className="h-12 px-6 rounded-xl bg-accent text-white font-medium flex items-center gap-2">
             <Printer className="w-4 h-4" /> Labels openen
           </a>

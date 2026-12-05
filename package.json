@@ -24,6 +24,7 @@
     "next": "^15.5.29",
     "node-fetch": "^3.3.2",
     "nodemailer": "^10.6.2",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "sanitize-html": "^2.18.2",

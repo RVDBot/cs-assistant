@@ -11,9 +11,19 @@ import MonsterAvatar from '@/components/MonsterAvatar'
 import PhotoAlbum from '@/components/PhotoAlbum'
 import Lightbox, { type LightboxItem } from '@/components/Lightbox'
 import { safeServeType } from '@/lib/file-types'
+import dynamic from 'next/dynamic'
 import { albumRoles, imageItems, isPhotoLabel } from '@/lib/album'
 import EmailFrame from '@/components/EmailFrame'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
+
+// pdf.js is big: only loaded when a pdf is opened in the app
+const PdfViewer = dynamic(() => import('@/components/PdfViewer'), { ssr: false })
+
+/** Installed as an app (no browser bar): a pdf opened as a page could not be closed there. */
+function runsAsApp(): boolean {
+  if (typeof window === 'undefined') return false
+  return window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
+}
 
 interface Message {
   id: number
@@ -133,6 +143,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [sendingTemplate, setSendingTemplate] = useState(false)
   const [windowTimeLeft, setWindowTimeLeft] = useState<number | null>(null)
   const [lightbox, setLightbox] = useState<{ items: LightboxItem[]; start: number } | null>(null)
+  const [pdfView, setPdfView] = useState<{ src: string; filename: string } | null>(null)
+  // In the app a pdf opens in the in-app viewer (with a close button); in a browser in a
+  // new tab, with the browser's own viewer (search, print)
+  const openPdf = (e: React.MouseEvent, src: string, filename: string) => {
+    if (!runsAsApp()) return
+    e.preventDefault()
+    setPdfView({ src, filename })
+  }
   const [attachedFiles, setAttachedFiles] = useState<File[]>([])
   // Attachments already stored on the server (the invoice pdf), sent along as media
   const setAttachedMedia = (update: StoredMedia[] | ((prev: StoredMedia[]) => StoredMedia[])) =>
@@ -739,8 +757,9 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                                   const start = photoAtts.indexOf(a)
                                   return <button key={i} type="button" onClick={() => setLightbox({ items: photoItems, start })} className={chip}>{label}</button>
                                 }
+                                const isPdf = safeServeType(a.contentType) === 'application/pdf'
                                 return viewable(a)
-                                  ? <a key={i} href={url(a)} target="_blank" rel="noopener noreferrer" className={chip}>{label}</a>
+                                  ? <a key={i} href={url(a)} target="_blank" rel="noopener noreferrer" onClick={isPdf ? e => openPdf(e, url(a), a.filename) : undefined} className={chip}>{label}</a>
                                   : <a key={i} href={url(a)} download={a.filename} className={chip}>{label}</a>
                               })}
                             </div>
@@ -794,7 +813,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                               return <audio key={i} src={src} controls className="w-full" />
                             }
                             return (
-                              <a key={i} href={src} target="_blank" rel="noopener noreferrer" className="text-accent text-sm underline">
+                              <a
+                                key={i}
+                                href={src}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={safeServeType(m.contentType) === 'application/pdf' ? e => openPdf(e, src, m.name || 'document.pdf') : undefined}
+                                className="text-accent text-sm underline"
+                              >
                                 📎 {m.name || 'Bijlage'}
                               </a>
                             )
@@ -1237,6 +1263,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
       {/* Photo full screen; an album can be browsed */}
       {lightbox && <Lightbox items={lightbox.items} start={lightbox.start} onClose={() => setLightbox(null)} />}
+      {pdfView && <PdfViewer src={pdfView.src} filename={pdfView.filename} onClose={() => setPdfView(null)} />}
     </div>
   )
 }

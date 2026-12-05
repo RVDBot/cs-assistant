@@ -188,7 +188,16 @@ export async function testAccountConnection(accountId: number): Promise<{ imap: 
   return { imap: imapOk, smtp: smtpOk, errors }
 }
 
-let pollingActive = false
+// Polling state lives on globalThis: instrumentation (which starts polling) and the API
+// routes (pull to refresh) can each load their own copy of this module
+interface PollState {
+  active: boolean
+  timer: ReturnType<typeof setTimeout> | null
+  /** The poll that is running now: a refresh joins it instead of starting a second one */
+  running: Promise<void> | null
+  lastEnd: number
+}
+const poll: PollState = ((globalThis as { __csEmailPoll?: PollState }).__csEmailPoll ??= { active: false, timer: null, running: null, lastEnd: 0 })
 
 type Envelope = { date?: Date | string; from?: Array<{ address?: string; name?: string }>; replyTo?: Array<{ address?: string; name?: string }> }
 
@@ -378,11 +387,10 @@ function stripQuotesFromStoredEmails() {
   })()
   console.log(`[email] Citaten verwijderd uit ${changed} van ${rows.length} opgeslagen emails`)
 }
-let pollingTimer: ReturnType<typeof setTimeout> | null = null
 
 export function startEmailPolling() {
-  if (pollingActive) return
-  pollingActive = true
+  if (poll.active) return
+  poll.active = true
   try { stripQuotesFromStoredEmails() } catch (e) { console.error('[email] Citaten opschonen mislukt:', e) }
   splitFormConversations()
     .catch(e => console.error('[email] Formulier-gesprekken splitsen mislukt:', e))
@@ -394,16 +402,35 @@ export function startEmailPolling() {
 }
 
 export function stopEmailPolling() {
-  pollingActive = false
-  if (pollingTimer) {
-    clearTimeout(pollingTimer)
-    pollingTimer = null
+  poll.active = false
+  if (poll.timer) {
+    clearTimeout(poll.timer)
+    poll.timer = null
   }
 }
 
+/** Polls now, then again a minute after it finished. */
 async function pollEmails() {
-  if (!pollingActive) return
+  if (!poll.active) return
+  if (poll.timer) { clearTimeout(poll.timer); poll.timer = null }
+  await (poll.running ??= pollAllAccounts().finally(() => { poll.running = null; poll.lastEnd = Date.now() }))
+  // Always reschedule (once: a refresh and the regular poll may both get here)
+  if (poll.active && !poll.timer) {
+    poll.timer = setTimeout(pollEmails, 60000)
+  }
+}
 
+/**
+ * Pull to refresh: fetch new mail now instead of waiting for the next poll. Joins a poll
+ * that is running; right after one finished there is nothing new to fetch yet.
+ */
+export async function pollEmailsNow(): Promise<void> {
+  if (!poll.active) return
+  if (!poll.running && Date.now() - poll.lastEnd < 5000) return
+  await pollEmails()
+}
+
+async function pollAllAccounts() {
   try {
     const accounts = getEnabledEmailAccounts()
     console.log(`[email-poll] Polling ${accounts.length} account(s)...`)
@@ -423,11 +450,6 @@ async function pollEmails() {
   } catch (e) {
     console.error('[email-poll] Polling fout:', e instanceof Error ? e.message : String(e))
     log('error', 'systeem', 'Email polling fout', { error: e instanceof Error ? e.message : String(e) })
-  }
-
-  // Always reschedule
-  if (pollingActive) {
-    pollingTimer = setTimeout(pollEmails, 60000)
   }
 }
 

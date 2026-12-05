@@ -2,11 +2,13 @@
 
 import Sheet from './Sheet'
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive } from 'lucide-react'
+import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, Loader2, RefreshCw } from 'lucide-react'
 import { formatDate, getLanguageName, formatPhone, formatContactName } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
 import TodoList from '@/components/TodoList'
+import { usePullToRefresh } from '@/components/usePullToRefresh'
+import { PULL_TRIGGER } from '@/lib/pull-refresh'
 
 interface Conversation {
   id: number
@@ -93,6 +95,17 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
     const interval = setInterval(load, 5000)
     return () => clearInterval(interval)
   }, [load])
+
+  // Pull down to refresh: fetch new mail now (WhatsApp comes in by itself), then reload
+  // the list and the to-do's. At least a moment, so the spinner does not just flash.
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const refresh = useCallback(async () => {
+    const minimum = new Promise(resolve => setTimeout(resolve, 600))
+    try { await fetch('/api/email/poll', { method: 'POST' }) } catch { /* the list reloads anyway */ }
+    window.dispatchEvent(new Event('todos-changed'))
+    await Promise.all([load(), minimum])
+  }, [load])
+  const { pull, dragging, refreshing } = usePullToRefresh(scrollRef, refresh)
 
   const filtered = conversations.filter(c => {
     const q = search.toLowerCase()
@@ -199,7 +212,22 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
       </div>
 
       {/* Conversations */}
-      <div className="flex-1 overflow-y-auto min-h-0">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto overscroll-y-none min-h-0">
+        <div
+          role="status"
+          aria-live="polite"
+          className={`flex items-end justify-center overflow-hidden ${dragging ? '' : 'transition-[height] duration-200 ease-out'}`}
+          style={{ height: pull }}
+        >
+          {pull > 0 && (
+            <div className="flex items-center gap-2 pb-3 text-xs text-text-tertiary">
+              {refreshing
+                ? <Loader2 className="w-4 h-4 animate-spin" />
+                : <RefreshCw className="w-4 h-4" style={{ transform: `rotate(${pull * 4}deg)` }} />}
+              {refreshing ? 'Mail ophalen…' : pull >= PULL_TRIGGER ? 'Loslaten om te verversen' : 'Trek omlaag om te verversen'}
+            </div>
+          )}
+        </div>
         {!showArchived && !search && <TodoList onSelect={onSelect} />}
         {loading && (
           <div className="flex items-center justify-center h-20 text-text-tertiary text-sm">Laden...</div>

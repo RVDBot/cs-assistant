@@ -470,7 +470,7 @@ async function fetchNewEmails(account: EmailAccount) {
     tls: { rejectUnauthorized: false },
   })
 
-  type Fetched = { uid: number; envelope: Record<string, unknown>; source: Buffer }
+  type Fetched = { uid: number; envelope: Record<string, unknown>; source: Buffer; mailbox: string }
   const fetched: Fetched[] = []
   // Positions are stored after processing: a crash before then fetches the mail again
   // (duplicates are skipped by Message-ID)
@@ -485,7 +485,7 @@ async function fetchNewEmails(account: EmailAccount) {
       ])
       if (!msg || !msg.source) return
       console.log(`[email-poll] ${account.name} · ${mailbox}: uid=${uid} opgehaald (${(msg.source.length / 1024) | 0}KB)`)
-      fetched.push({ uid, envelope: msg.envelope as unknown as Record<string, unknown>, source: msg.source })
+      fetched.push({ uid, envelope: msg.envelope as unknown as Record<string, unknown>, source: msg.source, mailbox })
     } catch (e) {
       console.error(`[email-poll] ${account.name} · ${mailbox}: Overgeslagen uid=${uid}:`, e instanceof Error ? e.message : String(e))
     }
@@ -519,6 +519,11 @@ async function fetchNewEmails(account: EmailAccount) {
       const nextLastUid = plan.lastUid == null ? null : Math.max(plan.lastUid, ...added)
       savePositions.push(() => saveMailboxState(account.id, mailbox, nextLastUid, uidValidity, since))
       if (!uids.length) return
+      // In the Logs, so it is clear where mail came from and why
+      const unreadTaken = uids.filter(u => !added.includes(u)).length
+      log('info', 'systeem', `${uids.length} mail(s) opgehaald uit ${mailbox}`, {
+        account: account.name, mailbox, nieuwInDeMap: added.length, ongelezenSindsStart: unreadTaken, startVanDeMap: since,
+      })
 
       // Mark them all as seen straight away to prevent reprocessing
       await client.messageFlagsAdd(uids.join(','), ['\\Seen'], { uid: true })
@@ -550,6 +555,9 @@ async function fetchNewEmails(account: EmailAccount) {
       const ours = ourEmailAddresses()
       const replies = candidates.filter(c => belongsToConversation(c.envelope, c.references, ours))
       console.log(`[email-poll] ${account.name} · ${mailbox} (antwoorden): ${candidates.length} nieuw, ${replies.length} van een bekend gesprek`)
+      if (replies.length) {
+        log('info', 'systeem', `${replies.length} antwoord(en) van klanten opgehaald uit ${mailbox}`, { account: account.name, mailbox, nieuwInDeMap: candidates.length })
+      }
       for (const r of replies) await fetchSource(mailbox, r.uid)
     } finally {
       lock.release()
@@ -642,7 +650,7 @@ function belongsToConversation(envelope: Record<string, unknown>, references: st
 }
 
 async function processIncomingEmail(
-  msg: { uid: number; envelope?: Record<string, unknown>; source: Buffer },
+  msg: { uid: number; envelope?: Record<string, unknown>; source: Buffer; mailbox?: string },
   htmlToText: (html: string, options?: Record<string, unknown>) => string,
   account: EmailAccount
 ) {
@@ -772,7 +780,7 @@ async function processIncomingEmail(
     `).run(customerAddr, customerName || null, body.slice(0, 100))
     convId = result.lastInsertRowid as number
 
-    log('info', 'bericht', `Nieuwe email-conversatie aangemaakt via ${account.name}`, { from: customerAddr, name: customerName }, convId)
+    log('info', 'bericht', `Nieuwe email-conversatie aangemaakt via ${account.name}`, { from: customerAddr, name: customerName, mailbox: msg.mailbox, date: parsed.date?.toISOString() }, convId)
   } else {
     db.prepare(`
       UPDATE conversations SET

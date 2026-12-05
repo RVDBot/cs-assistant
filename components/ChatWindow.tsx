@@ -10,6 +10,7 @@ import TodoSheet from '@/components/TodoSheet'
 import MonsterAvatar from '@/components/MonsterAvatar'
 import PhotoAlbum from '@/components/PhotoAlbum'
 import Lightbox, { type LightboxItem } from '@/components/Lightbox'
+import { safeServeType } from '@/lib/file-types'
 import { albumRoles, imageItems, isPhotoLabel } from '@/lib/album'
 import EmailFrame from '@/components/EmailFrame'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
@@ -717,26 +718,31 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                         try {
                           const atts = JSON.parse(msg.email_attachments) as Array<{ id?: string; filename: string; size: number; contentType: string; allowed: boolean }>
                           if (atts.length === 0) return null
+                          const url = (a: { id?: string; filename: string; contentType: string }) =>
+                            `/api/attachments/${a.id}?type=${encodeURIComponent(a.contentType)}&name=${encodeURIComponent(a.filename)}`
+                          // Photos open in the viewer (in the app, also on a phone); a pdf, video or
+                          // audio in a new tab; anything else is saved straight away
+                          const viewable = (a: { contentType: string }) => safeServeType(a.contentType) !== 'application/octet-stream'
+                          const isPhoto = (a: { contentType: string }) => viewable(a) && safeServeType(a.contentType).startsWith('image/')
+                          const photoAtts = atts.filter(a => a.id && a.allowed && isPhoto(a))
+                          const photoItems: LightboxItem[] = photoAtts.map(a => ({ src: url(a), filename: a.filename }))
+                          const chip = 'text-[11px] px-1.5 py-0.5 rounded bg-accent-subtle text-accent hover:text-accent-hover underline cursor-pointer transition-colors'
                           return (
                             <div className="flex flex-wrap gap-1 items-center">
                               <Paperclip className="w-3 h-3 text-text-tertiary shrink-0" />
-                              {atts.map((a, i) => (
-                                a.id && a.allowed ? (
-                                  <a
-                                    key={i}
-                                    href={`/api/attachments/${a.id}?type=${encodeURIComponent(a.contentType)}&name=${encodeURIComponent(a.filename)}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-[11px] px-1.5 py-0.5 rounded bg-accent-subtle text-accent hover:text-accent-hover underline cursor-pointer transition-colors"
-                                  >
-                                    {a.filename} ({formatFileSize(a.size)})
-                                  </a>
-                                ) : (
-                                  <span key={i} className="text-[11px] px-1.5 py-0.5 rounded bg-danger/20 text-danger">
-                                    {a.filename} ({formatFileSize(a.size)})
-                                  </span>
-                                )
-                              ))}
+                              {atts.map((a, i) => {
+                                const label = `${a.filename} (${formatFileSize(a.size)})`
+                                if (!a.id || !a.allowed) {
+                                  return <span key={i} className="text-[11px] px-1.5 py-0.5 rounded bg-danger/20 text-danger">{label}</span>
+                                }
+                                if (isPhoto(a)) {
+                                  const start = photoAtts.indexOf(a)
+                                  return <button key={i} type="button" onClick={() => setLightbox({ items: photoItems, start })} className={chip}>{label}</button>
+                                }
+                                return viewable(a)
+                                  ? <a key={i} href={url(a)} target="_blank" rel="noopener noreferrer" className={chip}>{label}</a>
+                                  : <a key={i} href={url(a)} download={a.filename} className={chip}>{label}</a>
+                              })}
                             </div>
                           )
                         } catch { return null }

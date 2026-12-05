@@ -11,8 +11,11 @@ const INLINE_TYPES = new Set([
 /** Types the app may upload to send over WhatsApp. No svg: it can carry scripts. */
 export const UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/3gpp'])
 
-/** Every file response runs sandboxed: even a disguised html file cannot run in the app. */
-export const FILE_RESPONSE_CSP = "sandbox; default-src 'none'"
+/**
+ * Every file response runs sandboxed: even a disguised html file cannot run in the app.
+ * allow-downloads: without it browsers refuse to save the file (a white tab, nothing saved).
+ */
+export const FILE_RESPONSE_CSP = "sandbox allow-downloads; default-src 'none'"
 
 /** The requested type when it is safe to show inline, otherwise a plain download. */
 export function safeServeType(requested: string | null): string {
@@ -26,6 +29,16 @@ export function safeServeType(requested: string | null): string {
  */
 export function fileResponseCsp(type: string): string | null {
   return type === 'application/pdf' ? null : FILE_RESPONSE_CSP
+}
+
+/**
+ * Content-Disposition for a file: types the browser can show (photo, pdf, video, audio) open
+ * in it, anything else is saved. With the original name, also when it has accents or quotes.
+ */
+export function fileDisposition(type: string, filename: string): string {
+  const mode = INLINE_TYPES.has(type) ? 'inline' : 'attachment'
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_')
+  return `${mode}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`
 }
 
 /** A media id is a plain file name in the media folder: nothing that reaches another file. */

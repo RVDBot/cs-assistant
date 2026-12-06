@@ -24,11 +24,16 @@ export function resolveCustomer(
 }
 
 /**
- * Mail we sent ourselves: its customer would be one of our own addresses. A website form
+ * Mail we sent ourselves: its customer would be one of our own addresses, or another address on
+ * our own domain (the shop sends from e.g. contact@: order and AutomateWoo mail). A website form
  * mail that comes from our address with the customer in Reply-To is the customer's.
  */
 export function isOwnMail(envelope: { from?: Address[]; replyTo?: Address[] }, ourAddresses: Set<string>): boolean {
-  return ourAddresses.has(resolveCustomer(envelope, ourAddresses).address)
+  const customer = resolveCustomer(envelope, ourAddresses).address
+  if (ourAddresses.has(customer)) return true
+  const ourDomains = new Set([...ourAddresses].map(a => a.split('@')[1]?.toLowerCase()).filter(Boolean))
+  const domain = customer.split('@')[1]?.toLowerCase()
+  return !!domain && ourDomains.has(domain)
 }
 
 /**

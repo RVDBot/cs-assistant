@@ -48,3 +48,11 @@ test('mail sent by us is ours, but a form mail from our address with the custome
   assert.equal(isOwnMail({ from: [{ address: 'ruben@speedropeshop.com', name: 'Speed Rope Shop' }], replyTo: [{ address: 'l.ortler@gmx.de' }] }, ours), false)
   assert.equal(isOwnMail({ from: [{ address: 'stholz@gmx.de' }] }, ours), false)
 })
+
+test('shop mail from another address on our own domain is ours (an AutomateWoo test mail is no customer)', () => {
+  const ours = new Set(['ruben@speedropeshop.com'])
+  assert.equal(isOwnMail({ from: [{ address: 'contact@speedropeshop.com', name: 'Speed Rope Shop' }], replyTo: [{ address: 'ruben@speedropeshop.com' }] }, ours), true)
+  assert.equal(isOwnMail({ from: [{ address: 'Contact@SpeedRopeShop.com' }] }, ours), true)
+  // A website form still belongs to the customer in Reply-To
+  assert.equal(isOwnMail({ from: [{ address: 'contact@speedropeshop.com' }], replyTo: [{ address: 'klant@gmail.com' }] }, ours), false)
+})

@@ -5,6 +5,9 @@ import { readMediaFile } from '@/lib/media'
 import { parseDbTime } from '@/lib/conversation-context'
 import { log } from '@/lib/logger'
 import { recordDraft } from '@/lib/learning'
+import { activeOrderErrorForConversation } from '@/lib/order-errors'
+import { orderErrorPromptContext } from '@/lib/order-error'
+import { shippingOf } from '@/lib/order-error-view'
 
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
@@ -32,13 +35,24 @@ export async function POST(req: NextRequest) {
   }[]
 
   const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound')
-  if (!lastInbound) {
+  // An open order error: the AI knows the problem and may write first, before the customer does
+  const orderError = activeOrderErrorForConversation(conv.id)
+  if (!lastInbound && !orderError) {
     return NextResponse.json({ error: 'No customer message found' }, { status: 400 })
   }
+  const orderContext = orderError ? orderErrorPromptContext({
+    kind: orderError.kind,
+    message: orderError.message,
+    orderNumber: orderError.order_number,
+    status: orderError.status,
+    current: shippingOf(orderError),
+    suggestion: orderError.suggestion,
+    fixedAddress: orderError.fixed_address,
+  }) : undefined
 
   // Load any images attached to the last inbound message so Claude can see them
   const images: ImageAttachment[] = []
-  if (lastInbound.media_url) {
+  if (lastInbound?.media_url) {
     try {
       const items = JSON.parse(lastInbound.media_url) as Array<{ id: string; contentType: string }>
       for (const item of items) {
@@ -63,10 +77,12 @@ export async function POST(req: NextRequest) {
       transcript,
       customerLanguage: conv.detected_language,
       customerName: conv.customer_name,
-      channel: lastInbound.channel === 'email' ? 'email' : 'whatsapp',
+      channel: !lastInbound || lastInbound.channel === 'email' ? 'email' : 'whatsapp',
       conversationId: conv.id,
       preContext: pre_context || '',
       images,
+      orderContext,
+      firstMessage: !lastInbound,
       // Files the team attached in the reply box (the invoice): the answer says they are attached
       attachments: Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : [],
     })

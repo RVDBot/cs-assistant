@@ -259,6 +259,10 @@ export async function generateAnswer(params: {
   images?: ImageAttachment[]
   /** File names the team sends along with this answer (e.g. the invoice pdf) */
   attachments?: string[]
+  /** An order problem reported by the fulfilment centre (lib/order-error.ts orderErrorPromptContext) */
+  orderContext?: string
+  /** The customer has not written: the first message to them, about the order problem */
+  firstMessage?: boolean
 }): Promise<{ dutch: string; customerLang: string }> {
   const now = new Date()
   const greet = shouldGreet(params.transcript, now, params.channel)
@@ -276,10 +280,12 @@ export async function generateAnswer(params: {
 Channel: ${params.channel === 'email' ? 'email' : 'WhatsApp'}. Customer language: ${params.customerLanguage}.${params.customerName ? ` Customer name: ${params.customerName}.` : ''}
 
 ## Conversation so far (oldest first)
-${transcriptLines(params.transcript)}
-
+${params.transcript.length ? transcriptLines(params.transcript) : '(no messages yet)'}
+${params.orderContext ? `\n## Order problem\n${params.orderContext}\n` : ''}
 ## Instructions for this reply
-- Reply to the customer's most recent message(s); earlier messages are context.
+- ${params.firstMessage
+    ? 'The customer has not written to us about this. Write the first message to the customer about the problem with their order described under "Order problem": explain it briefly; when that section gives a corrected address, ask them to confirm it, and when it lists alternatives, ask them to choose one (name and variant). Never mention stock numbers.'
+    : "Reply to the customer's most recent message(s); earlier messages are context."}
 - ${greetingRule}
 ${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}`
 

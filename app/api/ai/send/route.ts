@@ -6,6 +6,7 @@ import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learnin
 import { log } from '@/lib/logger'
 import { emailAttachments } from '@/lib/media'
 import { validStoredMedia } from '@/lib/file-types'
+import { activeOrderErrorForConversation } from '@/lib/order-errors'
 
 export async function POST(req: NextRequest) {
   const { conversation_id, answer_dutch, answer_customer_lang, channel, media: rawMedia } = await req.json()
@@ -39,7 +40,11 @@ export async function POST(req: NextRequest) {
 
     emailSubject = lastEmail?.email_subject
       ? (lastEmail.email_subject.startsWith('Re: ') ? lastEmail.email_subject : `Re: ${lastEmail.email_subject}`)
-      : 'Reactie van SpeedRope Shop'
+      : (() => {
+          // A first mail about an order error names the order
+          const orderError = activeOrderErrorForConversation(conversation_id)
+          return orderError?.order_number ? `Speed Rope Shop – ${orderError.order_number}` : 'Reactie van SpeedRope Shop'
+        })()
     const inReplyTo = lastEmail?.email_message_id || undefined
     const account = getAccountForConversation(conversation_id)
     const attachments = emailAttachments(media)

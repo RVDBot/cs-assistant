@@ -5,7 +5,7 @@ import { log } from './logger'
 import { sendPushToAllDevices } from './push'
 import { getOrderById } from './woocommerce'
 import { fetchReturnDocs } from './bee'
-import { parseReturnItem } from './returns'
+import { parseReturnItem, linkFollowUp } from './returns'
 import { recordReturnLine, getReturn, updateReturn, returnLines, conversationHasMessages, listOpenReturns } from './returns-store'
 import { ensureConversationForOrder } from './order-errors'
 
@@ -59,19 +59,20 @@ export async function pollReturns(now: Date = new Date()): Promise<void> {
       recent: (prev?.recent ?? false) || now.getTime() - Date.parse(line.returnedAt) < PUSH_WINDOW_MS,
     })
   }
-  for (const [id, t] of touched) await processReturn(id, t.created, t.created && t.recent)
+  for (const [id, t] of touched) await processReturn(id, t.created, t.recent)
   // An earlier try to fetch the order failed (WooCommerce slow or down): try again
   for (const r of listOpenReturns()) {
-    if (!r.order_data && !touched.has(r.id)) await processReturn(r.id, false, false)
+    if (!r.order_data && !touched.has(r.id)) await processReturn(r.id, false, now.getTime() - Date.parse(r.returned_at) < PUSH_WINDOW_MS)
   }
   if (newest && newest !== cursor) setCursor(newest)
 }
 
 /**
- * Links a return to its order and customer. A new return in a conversation with messages brings
- * that conversation to the top as unread (and back from the archive).
+ * Links a return to its order and customer. A recent return that is new, or only now got its
+ * conversation, brings a conversation with messages to the top as unread (and back from the
+ * archive) and sends a push (see linkFollowUp).
  */
-export async function processReturn(id: number, created: boolean, push: boolean): Promise<void> {
+export async function processReturn(id: number, created: boolean, recent: boolean): Promise<void> {
   const item = getReturn(id)
   if (!item) return
   try {
@@ -92,7 +93,8 @@ export async function processReturn(id: number, created: boolean, push: boolean)
   }
 
   const fresh = getReturn(id)!
-  if (created && conversationHasMessages(fresh.conversation_id)) {
+  const { bump, push } = linkFollowUp({ created, wasLinked: item.conversation_id != null, nowLinked: fresh.conversation_id != null, recent })
+  if (bump && conversationHasMessages(fresh.conversation_id)) {
     getDb().prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP, unread_count = MAX(unread_count, 1), is_archived = 0 WHERE id = ?')
       .run(fresh.conversation_id)
   }

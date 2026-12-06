@@ -185,10 +185,47 @@ function selected(plan: RefundPlan, sel: RefundSelection): PlanLine[] {
   return plan.lines.filter(l => !l.partOfSet && l.amount > 0 && sel.lineIds.includes(l.lineId))
 }
 
-/** The amount for the chosen lines (and shipping), never more than can still be refunded. */
+/** The amount for the chosen lines (and shipping). */
 export function refundTotal(plan: RefundPlan, sel: RefundSelection): number {
-  const sum = selected(plan, sel).reduce((s, l) => s + l.amount, 0) + (sel.shipping && plan.shipping ? plan.shipping.amount : 0)
-  return Math.min(round2(sum), plan.maxRefundable)
+  return round2(selected(plan, sel).reduce((s, l) => s + l.amount, 0) + (sel.shipping && plan.shipping ? plan.shipping.amount : 0))
+}
+
+/** More than the order still has open: refused, never capped (the refund lines would not match the money). */
+export function overOpen(plan: RefundPlan, sel: RefundSelection): boolean {
+  return refundTotal(plan, sel) > plan.maxRefundable + 0.001
+}
+
+type RefundRecord = { line_items?: { quantity?: number; meta_data?: { key: string; value: unknown }[] }[]; shipping_lines?: { total?: string; meta_data?: { key: string; value: unknown }[] }[] }
+
+/** From WooCommerce's GET orders/{id}/refunds: how much of each order line (and shipping line) was refunded. */
+export function refundedByLine(refunds: RefundRecord[]): Map<number, number> {
+  const out = new Map<number, number>()
+  const add = (meta: { key: string; value: unknown }[] | undefined, n: number) => {
+    const id = Number(meta?.find(m => m.key === '_refunded_item_id')?.value)
+    if (Number.isInteger(id) && id > 0 && n > 0) out.set(id, (out.get(id) || 0) + n)
+  }
+  for (const r of refunds) {
+    for (const l of r.line_items || []) add(l.meta_data, Math.abs(Number(l.quantity) || 0))
+    for (const s of r.shipping_lines || []) add(s.meta_data, Math.abs(num(s.total)) > 0 ? 1 : 0)
+  }
+  return out
+}
+
+/** The chosen lines (by name) that were already refunded, partly or wholly, so this refund would pay them twice. */
+export function refundConflicts(plan: RefundPlan, sel: RefundSelection, refunded: Map<number, number>): string[] {
+  const names = selected(plan, sel).filter(l => (refunded.get(l.lineId) || 0) + l.qty > l.quantity).map(l => l.name)
+  if (sel.shipping && plan.shipping?.lines.some(s => (refunded.get(s.id) || 0) > 0)) names.push('Verzendkosten')
+  return names
+}
+
+/**
+ * After processing a return: a recent one that is new, or that only now got its conversation (the
+ * first try to fetch the order failed), brings that conversation to the top (bump, when linked) and
+ * sends a push. Old returns, like the first run's backlog, do neither.
+ */
+export function linkFollowUp(r: { created: boolean; wasLinked: boolean; nowLinked: boolean; recent: boolean }): { bump: boolean; push: boolean } {
+  const fresh = r.recent && (r.created || (!r.wasLinked && r.nowLinked))
+  return { bump: fresh && r.nowLinked, push: fresh }
 }
 
 /** The body for WooCommerce's POST orders/{id}/refunds: money back through the payment provider, no restocking. */
@@ -201,8 +238,17 @@ export function refundRequest(plan: RefundPlan, sel: RefundSelection, reason: st
   return { amount: refundTotal(plan, sel).toFixed(2), reason, line_items: lineItems, api_refund: true, api_restock: false }
 }
 
+/**
+ * True when the refund may have gone through anyway: no answer, or a 5xx without WooCommerce's own
+ * message (a proxy gave up while WordPress kept working). WooCommerce's own errors are certain.
+ */
+export function refundUncertain(message: string): boolean {
+  if (/timeout|timed out|aborted|fetch failed|ECONN|ENOTFOUND|socket/i.test(message)) return true
+  return /^WooCommerce API error: 5\d\d$/.test(message)
+}
+
 export function refundErrorMessage(message: string): string {
-  if (/timeout|timed out|aborted|fetch failed|ECONN|ENOTFOUND|socket/i.test(message)) {
+  if (refundUncertain(message)) {
     return 'WooCommerce reageerde niet. Controleer de bestelling: de terugbetaling kan toch zijn gedaan.'
   }
   const api = message.match(/^WooCommerce API error: (\d+)(?: \((.*)\))?$/)

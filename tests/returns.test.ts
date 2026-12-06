@@ -4,6 +4,7 @@ import Database from 'better-sqlite3'
 import {
   firestoreValue, parseReturnItem, RETURNS_SCHEMA, recordReturnLineIn, planRefund, refundTotal, refundRequest,
   refundErrorMessage, returnTitle, returnPromptContext, claimRefundIn, finishRefundIn,
+  refundUncertain, overOpen, refundedByLine, refundConflicts, linkFollowUp,
 } from '../lib/returns.ts'
 import { ORDER_ERRORS_SCHEMA, absorbHiddenOrderErrorConversation } from '../lib/order-error.ts'
 import type { WcOrder } from '../lib/woocommerce.ts'
@@ -158,7 +159,45 @@ test('refund plan: never more than is still open; after an earlier refund nothin
   assert.equal(plan.maxRefundable, 35)
   assert.equal(plan.lines.some(l => l.checked), false)
   assert.equal(plan.shipping!.checked, false)
-  assert.equal(refundTotal(plan, { lineIds: [10, 11], shipping: true }), 35)
+  // More than is still open is not capped silently: the refund is refused
+  assert.equal(refundTotal(plan, { lineIds: [10, 11], shipping: true }), 55)
+  assert.equal(overOpen(plan, { lineIds: [10, 11], shipping: true }), true)
+  assert.equal(overOpen(plan, { lineIds: [11], shipping: true }), false)
+})
+
+// WooCommerce GET orders/{id}/refunds: refund lines point at the order line in _refunded_item_id
+const earlierRefunds = [
+  { id: 99, amount: '40.00', line_items: [{ id: 501, quantity: -1, meta_data: [{ key: '_refunded_item_id', value: '10' }] }], shipping_lines: [] },
+  { id: 98, amount: '5.00', line_items: [{ id: 502, quantity: -1, meta_data: [{ key: '_refunded_item_id', value: 11 }] }],
+    shipping_lines: [{ id: 503, total: '-4.13', meta_data: [{ key: '_refunded_item_id', value: '12' }] }] },
+]
+
+test('already refunded quantities per order line, shipping included', () => {
+  const m = refundedByLine(earlierRefunds)
+  assert.equal(m.get(10), 1)
+  assert.equal(m.get(11), 1)
+  assert.equal(m.get(12), 1)
+  assert.equal(m.get(13), undefined)
+})
+
+test('a line refunded earlier (in WordPress, or by a refund whose answer never came) cannot be refunded again', () => {
+  const plan = planRefund(twoLines(), [{ sku: 'ACC010301', quantity: 1 }, { sku: 'SR020406', quantity: 1 }])
+  const refunded = refundedByLine(earlierRefunds)
+  assert.deepEqual(refundConflicts(plan, { lineIds: [10], shipping: false }, refunded), ['Jump Rope Mat'])
+  // One of two speed ropes refunded; the one that came back is still open
+  assert.deepEqual(refundConflicts(plan, { lineIds: [11], shipping: false }, refunded), [])
+  assert.deepEqual(refundConflicts(plan, { lineIds: [], shipping: true }, refunded), ['Verzendkosten'])
+  assert.deepEqual(refundConflicts(plan, { lineIds: [11], shipping: false }, new Map()), [])
+})
+
+test('after a new return: bump and push only for a recent return that is new or just got its conversation', () => {
+  assert.deepEqual(linkFollowUp({ created: true, wasLinked: false, nowLinked: true, recent: true }), { bump: true, push: true })
+  // The first try to fetch the order failed: linking later still brings the conversation back
+  assert.deepEqual(linkFollowUp({ created: false, wasLinked: false, nowLinked: true, recent: true }), { bump: true, push: true })
+  assert.deepEqual(linkFollowUp({ created: false, wasLinked: true, nowLinked: true, recent: true }), { bump: false, push: false })
+  // Old returns (the first run's backlog) never bump old conversations to the top or push
+  assert.deepEqual(linkFollowUp({ created: true, wasLinked: false, nowLinked: true, recent: false }), { bump: false, push: false })
+  assert.deepEqual(linkFollowUp({ created: true, wasLinked: false, nowLinked: false, recent: true }), { bump: false, push: true })
 })
 
 test('the refund request pays back through the provider, without restocking, shipping as a line', () => {
@@ -178,6 +217,16 @@ test('refund errors in Dutch: no answer, an API error, our own message', () => {
   assert.match(refundErrorMessage('The operation was aborted due to timeout'), /reageerde niet.*kan toch zijn gedaan/)
   assert.equal(refundErrorMessage('WooCommerce API error: 500 (Refund failed)'), 'WooCommerce gaf een fout (500: Refund failed). Er is niets terugbetaald.')
   assert.equal(refundErrorMessage('De WooCommerce-sleutel mag geen terugbetalingen doen.'), 'De WooCommerce-sleutel mag geen terugbetalingen doen.')
+})
+
+test('an answer from a proxy (5xx without a WooCommerce message) is uncertain, like a timeout', () => {
+  assert.equal(refundUncertain('The operation was aborted due to timeout'), true)
+  assert.equal(refundUncertain('WooCommerce API error: 504'), true)
+  assert.equal(refundUncertain('WooCommerce API error: 502'), true)
+  assert.match(refundErrorMessage('WooCommerce API error: 504'), /kan toch zijn gedaan/)
+  // WooCommerce itself said the provider refused: nothing happened
+  assert.equal(refundUncertain('WooCommerce API error: 500 (Refund failed)'), false)
+  assert.equal(refundUncertain('WooCommerce API error: 400 (Invalid refund amount)'), false)
 })
 
 test('title and AI context', () => {

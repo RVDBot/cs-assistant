@@ -211,6 +211,11 @@ export async function createRefund(orderId: number, body: object): Promise<{ id:
     'De WooCommerce-sleutel mag geen terugbetalingen doen. Zet hem in WordPress op Lezen/Schrijven.', 60000) as { id: number; amount: string }
 }
 
+/** Earlier refunds of an order with their lines (to see what was already paid back per line). Throws when unreadable. */
+export async function getOrderRefunds(orderId: number): Promise<{ id: number; amount: string; line_items?: { quantity?: number; meta_data?: { key: string; value: unknown }[] }[]; shipping_lines?: { total?: string; meta_data?: { key: string; value: unknown }[] }[] }[]> {
+  return await wcFetch(`orders/${orderId}/refunds`, { per_page: '100' }) as Awaited<ReturnType<typeof getOrderRefunds>>
+}
+
 export async function getProduct(id: number): Promise<{ id: number; name: string; permalink: string } | null> {
   try {
     const p = await wcFetch(`products/${id}`) as { id: number; name: string; permalink: string }

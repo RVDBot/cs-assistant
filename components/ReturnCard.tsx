@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PackageOpen, ExternalLink, Loader2, Check, AlertTriangle } from 'lucide-react'
+import { PackageOpen, ExternalLink, Loader2, AlertTriangle } from 'lucide-react'
 import { formatDate } from '@/lib/utils'
 import type { RefundPlan, ReturnStatus } from '@/lib/returns'
 
@@ -100,9 +100,8 @@ export default function ReturnCard({ id, initial, onChanged, onClosed }: {
 
   const plan = item.plan
   const chosen = plan ? plan.lines.filter(l => !l.partOfSet && l.amount > 0 && selection.lineIds.includes(l.lineId)) : []
-  const total = plan
-    ? Math.min(round2(chosen.reduce((s, l) => s + l.amount, 0) + (selection.shipping && plan.shipping ? plan.shipping.amount : 0)), plan.maxRefundable)
-    : 0
+  const total = plan ? round2(chosen.reduce((s, l) => s + l.amount, 0) + (selection.shipping && plan.shipping ? plan.shipping.amount : 0)) : 0
+  const tooMuch = !!plan && total > plan.maxRefundable + 0.001
 
   function toggle(lineId: number) {
     setConfirming(false)
@@ -114,11 +113,13 @@ export default function ReturnCard({ id, initial, onChanged, onClosed }: {
     try {
       const res = await fetch(`/api/returns/${id}/refund`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lineIds: selection.lineIds, shipping: selection.shipping, amount: total }),
+        body: JSON.stringify({ lineIds: selection.lineIds, shipping: selection.shipping, amount: total, refunded: plan?.refunded ?? 0 }),
       })
       const data = await res.json()
       if (!res.ok) {
+        // Show the fresh state (refunded meanwhile, a refund still running) before trying again
         if (data.item) show(data.item)
+        else fetch(`/api/returns/${id}`).then(r => (r.ok ? r.json() : null)).then(d => { if (d) setItem(d) }).catch(() => {})
         throw new Error(data.error || 'Terugbetalen mislukt')
       }
       show(data)
@@ -227,7 +228,7 @@ export default function ReturnCard({ id, initial, onChanged, onClosed }: {
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {plan && (
-            <button onClick={() => { setError(null); setConfirming(true) }} disabled={total <= 0 || busy || item.refunding} className="h-10 px-4 rounded-lg bg-accent text-white font-medium disabled:opacity-50">
+            <button onClick={() => { setError(null); setConfirming(true) }} disabled={total <= 0 || tooMuch || busy || item.refunding} className="h-10 px-4 rounded-lg bg-accent text-white font-medium disabled:opacity-50">
               Terugbetalen {euro(total)}
             </button>
           )}
@@ -238,8 +239,8 @@ export default function ReturnCard({ id, initial, onChanged, onClosed }: {
         </div>
       )}
       {error && <p className="text-red-600 text-xs">{error}</p>}
-      {item.status === 'open' && !confirming && total > 0 && plan && plan.maxRefundable < round2(chosen.reduce((s, l) => s + l.amount, 0) + (selection.shipping && plan.shipping ? plan.shipping.amount : 0)) && (
-        <p className="flex items-center gap-1.5 text-text-tertiary text-xs"><Check className="w-3.5 h-3.5" /> Afgekapt op wat nog openstaat.</p>
+      {tooMuch && (
+        <p className="text-warning text-xs font-medium">Dat is meer dan nog openstaat op de bestelling ({euro(plan!.maxRefundable)}). Haal een vinkje weg of betaal terug in WooCommerce.</p>
       )}
     </div>
   )

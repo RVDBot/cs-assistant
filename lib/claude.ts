@@ -281,12 +281,12 @@ Channel: ${params.channel === 'email' ? 'email' : 'WhatsApp'}. Customer language
 
 ## Conversation so far (oldest first)
 ${params.transcript.length ? transcriptLines(params.transcript) : '(no messages yet)'}
-${params.orderContext ? `\n## Order problem\n${params.orderContext}\n` : ''}
+${params.orderContext ? `\n## Order problem or return\n${params.orderContext}\n` : ''}
 ## Instructions for this reply
 - ${params.orderMode === 'first'
-    ? 'The customer has not written to us about this. Write the first message to the customer about the problem with their order described under "Order problem": explain it briefly; when that section gives a corrected address, ask them to confirm it, and when it lists alternatives, ask them to choose one (name and variant). Never mention stock numbers.'
+    ? 'The customer has not written to us about this. Write the first message to the customer about what is described under "Order problem or return": explain it briefly; when that section gives a corrected address, ask them to confirm it, and when it lists alternatives, ask them to choose one (name and variant); when it describes a return, tell them we received it back and whether and how much we refunded. Never mention stock numbers.'
     : params.orderMode === 'reminder'
-      ? 'We already wrote to the customer about the problem under "Order problem" and they have not answered yet. Write a short, friendly reminder that refers to our earlier message and asks again for what we need. Never mention stock numbers.'
+      ? 'We already wrote to the customer about what is under "Order problem or return" and they have not answered yet. Write a short, friendly reminder that refers to our earlier message and asks again for what we need. Never mention stock numbers.'
       : "Reply to the customer's most recent message(s); earlier messages are context."}
 - ${greetingRule}
 ${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}`

@@ -7,6 +7,7 @@ import { log } from '@/lib/logger'
 import { emailAttachments } from '@/lib/media'
 import { validStoredMedia } from '@/lib/file-types'
 import { activeOrderErrorForConversation } from '@/lib/order-errors'
+import { currentReturnForConversation } from '@/lib/returns-store'
 import { orderErrorAccountId } from '@/lib/order-error'
 
 export async function POST(req: NextRequest) {
@@ -39,13 +40,15 @@ export async function POST(req: NextRequest) {
       `SELECT email_subject, email_message_id FROM messages WHERE conversation_id = ? AND channel = 'email' ORDER BY sent_at DESC LIMIT 1`
     ).get(conversation_id) as { email_subject: string | null; email_message_id: string | null } | undefined
 
-    // A first mail about an order error names the order and goes out from the account that reads the order errors
+    // A first mail about an order error or a return names the order and goes out from the account that reads the order errors
     const firstAboutOrderError = !lastEmail ? activeOrderErrorForConversation(conversation_id) : undefined
+    const firstAboutReturn = !lastEmail && !firstAboutOrderError ? currentReturnForConversation(conversation_id) : undefined
+    const firstOrderNumber = firstAboutOrderError?.order_number || firstAboutReturn?.order_number
     emailSubject = lastEmail?.email_subject
       ? (lastEmail.email_subject.startsWith('Re: ') ? lastEmail.email_subject : `Re: ${lastEmail.email_subject}`)
-      : firstAboutOrderError?.order_number ? `Speed Rope Shop – ${firstAboutOrderError.order_number}` : 'Reactie van SpeedRope Shop'
+      : firstOrderNumber ? `Speed Rope Shop – ${firstOrderNumber}` : 'Reactie van SpeedRope Shop'
     const inReplyTo = lastEmail?.email_message_id || undefined
-    const orderErrorAccount = firstAboutOrderError ? orderErrorAccountId(getEmailAccounts()) : null
+    const orderErrorAccount = firstAboutOrderError || firstAboutReturn ? orderErrorAccountId(getEmailAccounts()) : null
     const account = (orderErrorAccount != null ? getEmailAccountById(orderErrorAccount) : undefined) ?? getAccountForConversation(conversation_id)
     const attachments = emailAttachments(media)
     if (!attachments) return NextResponse.json({ error: 'Bijlage niet gevonden' }, { status: 400 })

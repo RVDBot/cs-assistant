@@ -8,6 +8,8 @@ import { recordDraft } from '@/lib/learning'
 import { activeOrderErrorForConversation } from '@/lib/order-errors'
 import { orderErrorPromptContext, orderMessageMode } from '@/lib/order-error'
 import { shippingOf } from '@/lib/order-error-view'
+import { currentReturnForConversation, returnLines } from '@/lib/returns-store'
+import { returnPromptContext } from '@/lib/returns'
 
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
@@ -37,10 +39,23 @@ export async function POST(req: NextRequest) {
   const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound')
   // An open order error: the AI knows the problem and may write first, before the customer does
   const orderError = activeOrderErrorForConversation(conv.id)
-  if (!lastInbound && !orderError) {
+  // A return from the fulfilment centre (open, or refunded this week): the AI knows it too
+  const ret = currentReturnForConversation(conv.id)
+  if (!lastInbound && !orderError && !ret) {
     return NextResponse.json({ error: 'No customer message found' }, { status: 400 })
   }
-  const orderContext = orderError ? orderErrorPromptContext({
+  const returnContext = ret ? returnPromptContext({
+    orderNumber: ret.order_number || ret.external_order,
+    items: returnLines(ret.id).map(l => ({
+      name: ret.order_data?.line_items?.find(i => i.sku === l.sku)?.name || l.sku,
+      quantity: l.quantity,
+    })),
+    reason: ret.reason,
+    damaged: !!ret.damaged,
+    status: ret.status,
+    refundAmount: ret.refund_amount,
+  }) : undefined
+  const errorContext = orderError ? orderErrorPromptContext({
     kind: orderError.kind,
     message: orderError.message,
     orderNumber: orderError.order_number,
@@ -49,6 +64,13 @@ export async function POST(req: NextRequest) {
     suggestion: orderError.suggestion,
     fixedAddress: orderError.fixed_address,
   }) : undefined
+  const orderContext = [errorContext, returnContext].filter(Boolean).join('\n\n') || undefined
+  // Since when there is something to tell: the order error's first mail, or when Bee processed the
+  // return (a customer who wrote after that gets a reply, not a first message); the newer of the two
+  const problemSince = [orderError?.first_seen, ret?.returned_at]
+    .filter((s): s is string => !!s)
+    .sort((a, b) => parseDbTime(a).getTime() - parseDbTime(b).getTime())
+    .pop()
 
   // Load any images attached to the last inbound message so Claude can see them
   const images: ImageAttachment[] = []
@@ -83,10 +105,10 @@ export async function POST(req: NextRequest) {
       images,
       orderContext,
       // Since the order error appeared: nothing said yet → first message; only we wrote → a reminder
-      orderMode: orderError ? orderMessageMode({
+      orderMode: problemSince ? orderMessageMode({
         inbound: messages.filter(m => m.direction === 'inbound').map(m => m.sent_at),
         outbound: messages.filter(m => m.direction === 'outbound').map(m => m.sent_at),
-        firstSeen: orderError.first_seen,
+        firstSeen: problemSince,
       }) : undefined,
       // Files the team attached in the reply box (the invoice): the answer says they are attached
       attachments: Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : [],

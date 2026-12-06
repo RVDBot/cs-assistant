@@ -111,9 +111,11 @@ interface Props {
   onArchived?: (conversationId: number) => void
   /** Mobile: open the AI assistant sheet */
   onOpenAI?: () => void
+  /** Shown above the messages, e.g. the order-error card */
+  header?: React.ReactNode
 }
 
-export default function ChatWindow({ conversationId, onConversationLoad, onMessageSent, attachedMedia = NO_MEDIA, onAttachedMediaChange, onChannelChange, onBack, onOpenSettings, onOpenContext, onOpenKnowledge, onArchived, onOpenAI }: Props) {
+export default function ChatWindow({ conversationId, onConversationLoad, onMessageSent, attachedMedia = NO_MEDIA, onAttachedMediaChange, onChannelChange, onBack, onOpenSettings, onOpenContext, onOpenKnowledge, onArchived, onOpenAI, header }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [loading, setLoading] = useState(false)
@@ -451,6 +453,15 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const albums = useMemo(() => albumRoles(messages), [messages])
   const messagesById = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages])
 
+  if (!conversationId && header) {
+    return (
+      <div className="flex-1 overflow-y-auto min-h-0 px-3 md:px-6 py-4 bg-surface-0">
+        {header}
+        <div className="text-center text-text-tertiary text-sm py-8">Nog geen contact met deze klant</div>
+      </div>
+    )
+  }
+
   if (!conversationId) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center bg-surface-0">
@@ -649,8 +660,9 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto min-h-0 px-3 md:px-6 py-4 space-y-1">
+        {header}
         {messages.length === 0 && (
-          <div className="text-center text-text-tertiary text-sm py-8">Geen berichten</div>
+          <div className="text-center text-text-tertiary text-sm py-8">{header ? 'Nog geen contact met deze klant' : 'Geen berichten'}</div>
         )}
         {messages.map((msg, i) => {
           // Photos sent together show as one album in the first one's bubble

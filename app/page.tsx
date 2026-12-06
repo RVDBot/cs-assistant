@@ -9,6 +9,7 @@ import Settings from '@/components/Settings'
 import ContextManager from '@/components/ContextManager'
 import KnowledgeBase from '@/components/KnowledgeBase'
 import Logs from '@/components/Logs'
+import OrderErrorCard from '@/components/OrderErrorCard'
 
 interface Conversation {
   id: number
@@ -23,6 +24,8 @@ const NO_MEDIA: StoredMedia[] = []
 
 export default function Home() {
   const [selectedConvId, setSelectedConvId] = useState<number | null>(null)
+  // An order error opens like a chat: its card above the customer's conversation
+  const [selectedErrorId, setSelectedErrorId] = useState<number | null>(null)
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [settingsTab, setSettingsTab] = useState<'general' | undefined>(undefined)
@@ -68,10 +71,34 @@ export default function Home() {
   }, [])
 
   function handleSelect(id: number) {
+    setSelectedErrorId(null)
     setSelectedConvId(id)
     setConversation(null)
     setMobileView('chat')
   }
+
+  const handleSelectError = useCallback((id: number, conversationId: number | null) => {
+    setSelectedErrorId(id)
+    setSelectedConvId(conversationId)
+    setConversation(null)
+    setMobileView('chat')
+  }, [])
+
+  // A push for an order error opens /?orderError=<id>
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const raw = params.get('orderError')
+    if (!raw) return
+    params.delete('orderError')
+    const rest = params.toString()
+    window.history.replaceState(null, '', rest ? `/?${rest}` : '/')
+    const id = Number(raw)
+    if (!Number.isInteger(id) || id <= 0) return
+    fetch(`/api/order-errors/${id}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((item: { id: number; conversation_id: number | null } | null) => { if (item) handleSelectError(item.id, item.conversation_id) })
+      .catch(() => {})
+  }, [handleSelectError])
 
   // Undo for archiving: a toast for a few seconds after a conversation is archived
   const [archivedId, setArchivedId] = useState<number | null>(null)
@@ -107,6 +134,8 @@ export default function Home() {
         <ConversationList
           selectedId={selectedConvId}
           onSelect={handleSelect}
+          selectedErrorId={selectedErrorId}
+          onSelectError={handleSelectError}
           onOpenSettings={() => setShowSettings(true)}
           onOpenContext={() => setShowContext(true)}
           onOpenKnowledge={() => setShowKnowledge(true)}
@@ -116,8 +145,11 @@ export default function Home() {
       {/* Chat window — full screen on mobile when mobileView==='chat', flex-1 on desktop */}
       <div className={`${mobileView === 'chat' ? 'flex' : 'hidden'} md:flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden`}>
         <ChatWindow
-          key={`${selectedConvId}-${refreshKey}`}
+          key={`${selectedErrorId ?? ''}-${selectedConvId}-${refreshKey}`}
           conversationId={selectedConvId}
+          header={selectedErrorId
+            ? <OrderErrorCard key={selectedErrorId} id={selectedErrorId} onClosed={() => { setSelectedErrorId(null); setSelectedConvId(null) }} />
+            : undefined}
           onConversationLoad={handleConversationLoad}
           onMessageSent={handleMessageSent}
           attachedMedia={attachedMedia}

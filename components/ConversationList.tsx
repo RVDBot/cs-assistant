@@ -2,8 +2,8 @@
 
 import Sheet from './Sheet'
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive } from 'lucide-react'
-import { formatDate, getLanguageName, formatPhone, formatContactName } from '@/lib/utils'
+import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle } from 'lucide-react'
+import { formatDate, getLanguageName, formatPhone, formatContactName, parseDbDate } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
 import TodoList from '@/components/TodoList'
@@ -23,16 +23,36 @@ interface Conversation {
   is_archived: number
 }
 
+/** An order error from the fulfilment centre, shown between the conversations */
+interface OrderErrorItem {
+  id: number
+  title: string
+  status: 'open' | 'fixed'
+  order_number: string
+  customer_name: string | null
+  country: string | null
+  occurrences: number
+  last_seen: string
+  seen: boolean
+  reopened: boolean
+  conversation_id: number | null
+}
+
+type ListEntry = { type: 'conversation'; at: number; conv: Conversation } | { type: 'order-error'; at: number; item: OrderErrorItem }
+
 interface Props {
   selectedId: number | null
   onSelect: (id: number) => void
+  selectedErrorId?: number | null
+  onSelectError?: (id: number, conversationId: number | null) => void
   onOpenSettings: () => void
   onOpenContext: () => void
   onOpenKnowledge: () => void
 }
 
-export default function ConversationList({ selectedId, onSelect, onOpenSettings, onOpenContext, onOpenKnowledge }: Props) {
+export default function ConversationList({ selectedId, onSelect, selectedErrorId = null, onSelectError, onOpenSettings, onOpenContext, onOpenKnowledge }: Props) {
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const [orderErrors, setOrderErrors] = useState<OrderErrorItem[]>([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -84,6 +104,10 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
       prevUnreads.current = new Map(data.map(c => [c.id, c.unread_count]))
 
       setConversations(data)
+      if (!showArchived) {
+        const errRes = await fetch('/api/order-errors')
+        if (errRes.ok) setOrderErrors(await errRes.json())
+      }
     } catch (e) {
       console.error(e)
     } finally {
@@ -117,6 +141,14 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
       (c.customer_email || '').toLowerCase().includes(q)
     )
   })
+
+  const q = search.toLowerCase()
+  const shownErrors = showArchived ? [] : orderErrors.filter(e =>
+    !q || e.title.toLowerCase().includes(q) || (e.customer_name || '').toLowerCase().includes(q))
+  const entries: ListEntry[] = [
+    ...filtered.map(conv => ({ type: 'conversation' as const, at: parseDbDate(conv.updated_at).getTime(), conv })),
+    ...shownErrors.map(item => ({ type: 'order-error' as const, at: parseDbDate(item.last_seen).getTime(), item })),
+  ].sort((a, b) => b.at - a.at)
 
   return (
     <div className="flex flex-col h-full w-full md:w-[360px] md:min-w-[300px] border-r border-border bg-surface-1">
@@ -228,18 +260,41 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
         {loading && (
           <div className="flex items-center justify-center h-20 text-text-tertiary text-sm">Laden...</div>
         )}
-        {!loading && filtered.length === 0 && (
+        {!loading && entries.length === 0 && (
           <div className="flex flex-col items-center justify-center h-40 text-text-tertiary text-sm gap-2">
             {showArchived ? <Archive className="w-10 h-10 opacity-30" /> : <MessageCircle className="w-10 h-10 opacity-30" />}
             <span>{showArchived ? 'Geen gearchiveerde gesprekken' : 'Geen gesprekken'}</span>
             {!showArchived && <span className="text-xs opacity-60">Berichten komen binnen via WhatsApp</span>}
           </div>
         )}
-        {filtered.map(conv => (
+        {entries.map(entry => entry.type === 'order-error' ? (
+          <button
+            key={`order-error-${entry.item.id}`}
+            onClick={() => onSelectError?.(entry.item.id, entry.item.conversation_id)}
+            className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-b border-border/30 text-left ${selectedErrorId === entry.item.id ? 'bg-surface-2' : ''}`}
+          >
+            <div className="w-12 h-12 rounded-full bg-warning/15 text-warning flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start justify-between mb-0.5">
+                <span className={`text-text-primary text-sm line-clamp-2 ${entry.item.seen ? 'font-medium' : 'font-bold'}`}>{entry.item.title}</span>
+                <span className="text-text-tertiary text-xs shrink-0 ml-2">{formatDate(entry.item.last_seen)}</span>
+              </div>
+              <span className={`text-xs truncate block ${entry.item.reopened && entry.item.status === 'open' ? 'text-warning' : 'text-text-tertiary'}`}>
+                {entry.item.status === 'fixed'
+                  ? 'Aangepast, wacht op fulfilment'
+                  : entry.item.reopened
+                    ? 'Komt terug na aanpassing'
+                    : [entry.item.customer_name, entry.item.country, `${entry.item.occurrences}× gemeld`].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+          </button>
+        ) : (() => { const conv = entry.conv; return (
           <button
             key={conv.id}
             onClick={() => onSelect(conv.id)}
-            className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-b border-border/30 text-left ${selectedId === conv.id ? 'bg-surface-2' : ''}`}
+            className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-b border-border/30 text-left ${selectedErrorId === null && selectedId === conv.id ? 'bg-surface-2' : ''}`}
           >
             <MonsterAvatar identifier={conv.customer_phone || conv.customer_email || ''} size={48} className="shrink-0" />
             <div className="flex-1 min-w-0">
@@ -266,7 +321,7 @@ export default function ConversationList({ selectedId, onSelect, onOpenSettings,
               </div>
             </div>
           </button>
-        ))}
+        ) })())}
         </div>
       </div>
     </div>

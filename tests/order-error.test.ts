@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseOrderErrorMail, orderErrorTitle, occurrencePlan, shouldResolve, pickAlternatives, variantLabel,
-  addressExamples, orderLanguage, orderErrorPromptContext, matchConversation, type ShippingFields,
+  addressExamples, orderLanguage, orderErrorPromptContext, matchConversation, followUp, isFirstMessage, type ShippingFields,
 } from '../lib/order-error.ts'
 
 const json = '{"id":66536,"number":"COM2613099","status":"processing","shipping":{"address_1":"Schölkestr 5 1 Etage ","country":"DE"}}'
@@ -114,4 +114,19 @@ test('matchConversation prefers email, then phone by the last 9 digits', () => {
   assert.equal(matchConversation({ email: 'CHPR@arcor.de', phone: '' }, convs), 2)
   assert.equal(matchConversation({ email: 'x@y.z', phone: '06 12345678' }, convs), 1)
   assert.equal(matchConversation({ email: '', phone: '' }, convs), null)
+})
+
+test('followUp: a new item is processed with a push; a repeat refreshes when needed, never pushes', () => {
+  assert.deepEqual(followUp({ plan: 'create', hadOrderData: false, messageChanged: false }), { process: true, push: true })
+  assert.deepEqual(followUp({ plan: 'count', hadOrderData: true, messageChanged: false }), { process: false, push: false })
+  assert.deepEqual(followUp({ plan: 'count', hadOrderData: false, messageChanged: false }), { process: true, push: false })
+  assert.deepEqual(followUp({ plan: 'count', hadOrderData: true, messageChanged: true }), { process: true, push: false })
+  assert.deepEqual(followUp({ plan: 'reopen', hadOrderData: true, messageChanged: false }), { process: true, push: false })
+})
+
+test('isFirstMessage: no customer message since the order error appeared', () => {
+  const firstSeen = '2026-12-04T11:47:00Z'
+  assert.equal(isFirstMessage([], firstSeen), true)
+  assert.equal(isFirstMessage(['2026-11-01 10:00:00'], firstSeen), true)
+  assert.equal(isFirstMessage(['2026-11-01 10:00:00', '2026-12-04 12:00:00'], firstSeen), false)
 })

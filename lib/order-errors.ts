@@ -2,7 +2,7 @@
 import { getDb } from './db'
 import { toOrderDetails, type WcOrder } from './woocommerce'
 import {
-  occurrencePlan, matchConversation, orderLanguage,
+  occurrencePlan, followUp, matchConversation, orderLanguage,
   type ParsedOrderError, type OrderErrorKind, type OrderErrorStatus, type OrderErrorSuggestion, type ShippingFields,
 } from './order-error'
 
@@ -51,12 +51,12 @@ function fromDb(row: Record<string, unknown> | undefined): OrderErrorRow | undef
  * Stores one fulfilment mail. Null when this mail (Message-ID) was stored before. A repeat of an
  * open error counts on the same item; a repeat after a fix reopens it; otherwise a new item.
  */
-export function recordOrderErrorMail(p: ParsedOrderError, messageId: string, receivedAt: string): { id: number; created: boolean } | null {
+export function recordOrderErrorMail(p: ParsedOrderError, messageId: string, receivedAt: string): { id: number; created: boolean; process: boolean; push: boolean } | null {
   const db = getDb()
   return db.transaction(() => {
     if (messageId && db.prepare('SELECT 1 FROM order_error_mails WHERE message_id = ?').get(messageId)) return null
-    const existing = db.prepare('SELECT id, status FROM order_errors WHERE wc_order_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
-      .get(p.wcOrderId, p.kind) as { id: number; status: OrderErrorStatus } | undefined
+    const existing = db.prepare('SELECT id, status, message, skus, order_data IS NOT NULL AS has_order FROM order_errors WHERE wc_order_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
+      .get(p.wcOrderId, p.kind) as { id: number; status: OrderErrorStatus; message: string; skus: string; has_order: number } | undefined
     const plan = occurrencePlan(existing ?? null)
     let id: number
     if (plan === 'create' || !existing) {
@@ -75,7 +75,12 @@ export function recordOrderErrorMail(p: ParsedOrderError, messageId: string, rec
       `).run(receivedAt, p.message, JSON.stringify(p.skus), plan === 'reopen' ? 1 : 0, plan === 'reopen' ? 1 : 0, plan === 'reopen' ? 1 : 0, id)
     }
     if (messageId) db.prepare('INSERT INTO order_error_mails (message_id, order_error_id) VALUES (?, ?)').run(messageId, id)
-    return { id, created: plan === 'create' }
+    const next = followUp({
+      plan,
+      hadOrderData: !!existing?.has_order,
+      messageChanged: !!existing && (existing.message !== p.message || existing.skus !== JSON.stringify(p.skus)),
+    })
+    return { id, created: plan === 'create', ...next }
   })()
 }
 
@@ -122,6 +127,10 @@ export function ensureConversationForOrder(order: WcOrder): number {
   const convs = db.prepare('SELECT id, customer_email, customer_phone FROM conversations').all() as
     { id: number; customer_email: string | null; customer_phone: string | null }[]
   let convId = matchConversation({ email, phone }, convs)
+  // Matched by phone (a WhatsApp conversation): give it the order's email when free, so the team can mail
+  if (convId && email && !convs.find(c => c.id === convId)?.customer_email && !convs.some(c => (c.customer_email || '').toLowerCase() === email)) {
+    db.prepare('UPDATE conversations SET customer_email = ? WHERE id = ? AND customer_email IS NULL').run(email, convId)
+  }
   if (!convId) {
     const name = `${order.billing?.first_name || ''} ${order.billing?.last_name || ''}`.trim() || null
     const lang = orderLanguage(metaValue(order, 'wpml_language'), order.billing?.country || order.shipping?.country || '')

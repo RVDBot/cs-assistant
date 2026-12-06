@@ -455,7 +455,12 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
   if (!conversationId && header) {
     return (
-      <div className="flex-1 overflow-y-auto min-h-0 px-3 md:px-6 py-4 bg-surface-0">
+      <div className="flex-1 overflow-y-auto min-h-0 px-3 md:px-6 py-4 bg-surface-0 safe-top md:pt-4">
+        {onBack && (
+          <button onClick={onBack} aria-label="Terug" className="md:hidden mb-3 -ml-1 p-2 rounded-full hover:bg-surface-2 text-text-secondary">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+        )}
         {header}
         <div className="text-center text-text-tertiary text-sm py-8">Nog geen contact met deze klant</div>
       </div>

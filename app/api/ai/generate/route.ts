@@ -6,7 +6,7 @@ import { parseDbTime } from '@/lib/conversation-context'
 import { log } from '@/lib/logger'
 import { recordDraft } from '@/lib/learning'
 import { activeOrderErrorForConversation } from '@/lib/order-errors'
-import { orderErrorPromptContext } from '@/lib/order-error'
+import { orderErrorPromptContext, isFirstMessage } from '@/lib/order-error'
 import { shippingOf } from '@/lib/order-error-view'
 
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
@@ -82,7 +82,8 @@ export async function POST(req: NextRequest) {
       preContext: pre_context || '',
       images,
       orderContext,
-      firstMessage: !lastInbound,
+      // Nothing from the customer since the order error appeared: write to them about it first
+      firstMessage: !!orderError && isFirstMessage(messages.filter(m => m.direction === 'inbound').map(m => m.sent_at), orderError.first_seen),
       // Files the team attached in the reply box (the invoice): the answer says they are attached
       attachments: Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : [],
     })

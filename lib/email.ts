@@ -904,6 +904,8 @@ export function mergeConversations(keepId: number, mergeId: number) {
   // Move messages and orders to the keep conversation
   db.prepare('UPDATE messages SET conversation_id = ? WHERE conversation_id = ?').run(keepId, mergeId)
   try { db.prepare('UPDATE customer_orders SET conversation_id = ? WHERE conversation_id = ?').run(keepId, mergeId) } catch {}
+  // Order errors follow their customer into the kept conversation
+  try { db.prepare('UPDATE order_errors SET conversation_id = ? WHERE conversation_id = ?').run(keepId, mergeId) } catch {}
 
   // Clear unique fields on merge conversation first to free them up
   db.prepare('UPDATE conversations SET customer_phone = NULL, customer_email = NULL WHERE id = ?').run(mergeId)

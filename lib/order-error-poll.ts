@@ -71,7 +71,7 @@ export async function fetchOrderErrors(account: EmailAccount): Promise<void> {
       }
       const messageId = parsed.messageId || `${account.id}:${uidValidity}:${mail.uid}`
       const result = recordOrderErrorMail(p, messageId, isoFromDb(mailDateToDb(parsed.date)))
-      if (result?.created) await processNewOrderError(result.id)
+      if (result?.process) await processOrderError(result.id, result.push)
     } catch (e) {
       log('error', 'systeem', 'Orderfout-mail verwerken mislukt', { error: e instanceof Error ? e.message : String(e), uid: mail.uid, account: account.name })
     }
@@ -83,29 +83,37 @@ export async function fetchOrderErrors(account: EmailAccount): Promise<void> {
   }
 }
 
-/** Links a new item to its order and customer, builds the fix proposal and sends a push. */
-export async function processNewOrderError(id: number): Promise<void> {
+/**
+ * Links an item to its order and customer and (re)builds the fix proposal. A new item also gets a
+ * push; a repeat that needs fresh data (first try failed, other SKU, back after a fix) does not.
+ */
+export async function processOrderError(id: number, push: boolean): Promise<void> {
   const item = getOrderError(id)
   if (!item) return
-  const order = await getOrderById(item.wc_order_id)
-  if (!order) {
-    log('warn', 'systeem', 'Orderfout: bestelling niet gevonden in WooCommerce', { wcOrderId: item.wc_order_id, orderErrorId: id })
-  } else {
-    const customerName = `${order.billing?.first_name || ''} ${order.billing?.last_name || ''}`.trim() || null
-    updateOrderError(id, {
-      order_data: order,
-      order_number: order.number || item.order_number,
-      customer_name: customerName,
-      country: order.shipping?.country || order.billing?.country || null,
-      conversation_id: ensureConversationForOrder(order),
-    })
-    try {
-      const suggestion = await buildSuggestion(getOrderError(id)!, order)
-      if (suggestion) updateOrderError(id, { suggestion })
-    } catch (e) {
-      log('error', 'ai', 'Orderfout: voorstel maken mislukt', { error: e instanceof Error ? e.message : String(e), orderErrorId: id })
+  try {
+    const order = await getOrderById(item.wc_order_id)
+    if (!order) {
+      log('warn', 'systeem', 'Orderfout: bestelling niet opgehaald uit WooCommerce (volgende melding probeert opnieuw)', { wcOrderId: item.wc_order_id, orderErrorId: id })
+    } else {
+      const customerName = `${order.billing?.first_name || ''} ${order.billing?.last_name || ''}`.trim() || null
+      updateOrderError(id, {
+        order_data: order,
+        order_number: order.number || item.order_number,
+        customer_name: customerName,
+        country: order.shipping?.country || order.billing?.country || null,
+      })
+      if (!item.conversation_id) updateOrderError(id, { conversation_id: ensureConversationForOrder(order) })
+      try {
+        const suggestion = await buildSuggestion(getOrderError(id)!, order)
+        if (suggestion) updateOrderError(id, { suggestion })
+      } catch (e) {
+        log('error', 'ai', 'Orderfout: voorstel maken mislukt', { error: e instanceof Error ? e.message : String(e), orderErrorId: id })
+      }
     }
+  } catch (e) {
+    log('error', 'systeem', 'Orderfout: koppelen aan bestelling of klant mislukt', { error: e instanceof Error ? e.message : String(e), orderErrorId: id })
   }
+  if (!push) return
 
   const fresh = getOrderError(id)!
   let body = orderErrorTitle(fresh.kind, fresh.order_number)

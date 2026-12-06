@@ -148,7 +148,7 @@ export default function Home() {
           key={`${selectedErrorId ?? ''}-${selectedConvId}-${refreshKey}`}
           conversationId={selectedConvId}
           header={selectedErrorId
-            ? <OrderErrorCard key={selectedErrorId} id={selectedErrorId} onClosed={() => { setSelectedErrorId(null); setSelectedConvId(null) }} />
+            ? <OrderErrorCard key={selectedErrorId} id={selectedErrorId} onClosed={() => { setSelectedErrorId(null); setSelectedConvId(null); handleBack() }} />
             : undefined}
           onConversationLoad={handleConversationLoad}
           onMessageSent={handleMessageSent}

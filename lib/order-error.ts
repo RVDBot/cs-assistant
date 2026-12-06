@@ -226,3 +226,23 @@ export function matchConversation(
   }
   return null
 }
+
+/**
+ * What to do after a mail was stored. A new item is processed (order, customer, proposal) with a
+ * push. A repeat is processed again, without a push, when the first processing failed (no order
+ * data), the message changed (e.g. another SKU), or the error came back after a fix.
+ */
+export function followUp(r: { plan: 'create' | 'count' | 'reopen'; hadOrderData: boolean; messageChanged: boolean }): { process: boolean; push: boolean } {
+  if (r.plan === 'create') return { process: true, push: true }
+  return { process: r.plan === 'reopen' || !r.hadOrderData || r.messageChanged, push: false }
+}
+
+function sqliteOrIsoTime(value: string): number {
+  return Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(value) ? `${value.replace(' ', 'T')}Z` : value)
+}
+
+/** True when the customer wrote nothing since the order error appeared: the AI writes a first message about it. */
+export function isFirstMessage(inboundSentAt: string[], firstSeen: string): boolean {
+  const since = sqliteOrIsoTime(firstSeen)
+  return !inboundSentAt.some(t => sqliteOrIsoTime(t) >= since)
+}

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   parseOrderErrorMail, orderErrorTitle, occurrencePlan, shouldResolve, pickAlternatives, variantLabel,
-  addressExamples, orderLanguage, orderErrorPromptContext, type ShippingFields,
+  addressExamples, orderLanguage, orderErrorPromptContext, matchConversation, type ShippingFields,
 } from '../lib/order-error.ts'
 
 const json = '{"id":66536,"number":"COM2613099","status":"processing","shipping":{"address_1":"Schölkestr 5 1 Etage ","country":"DE"}}'
@@ -107,4 +107,11 @@ test('the AI context names the alternatives and the applied address', () => {
   assert.doesNotMatch(stock, /80/)
   const fixed: ShippingFields = { address_1: 'Schölkestr 5', address_2: '1 Etage', postcode: '38118', city: 'Braunschweig', country: 'DE' }
   assert.match(orderErrorPromptContext({ kind: 'address', message: 'x', orderNumber: 'COM2', status: 'fixed', current: fixed, suggestion: null, fixedAddress: fixed }), /Schölkestr 5/)
+})
+
+test('matchConversation prefers email, then phone by the last 9 digits', () => {
+  const convs = [{ id: 1, customer_email: null, customer_phone: '+31612345678' }, { id: 2, customer_email: 'chpr@arcor.de', customer_phone: null }]
+  assert.equal(matchConversation({ email: 'CHPR@arcor.de', phone: '' }, convs), 2)
+  assert.equal(matchConversation({ email: 'x@y.z', phone: '06 12345678' }, convs), 1)
+  assert.equal(matchConversation({ email: '', phone: '' }, convs), null)
 })

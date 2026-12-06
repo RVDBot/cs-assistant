@@ -203,3 +203,26 @@ export function orderErrorPromptContext(item: {
   }
   return lines.join('\n')
 }
+
+function lastDigits(phone: string | null | undefined, n = 9): string {
+  const digits = (phone || '').replace(/\D/g, '')
+  return digits.length >= n ? digits.slice(-n) : ''
+}
+
+/** The customer's conversation for an order: by email first, then by phone (last 9 digits). */
+export function matchConversation(
+  order: { email: string; phone: string },
+  convs: { id: number; customer_email: string | null; customer_phone: string | null }[],
+): number | null {
+  const email = order.email.trim().toLowerCase()
+  if (email) {
+    const byEmail = convs.find(c => (c.customer_email || '').toLowerCase() === email)
+    if (byEmail) return byEmail.id
+  }
+  const phone = lastDigits(order.phone)
+  if (phone) {
+    const byPhone = convs.find(c => lastDigits(c.customer_phone) === phone)
+    if (byPhone) return byPhone.id
+  }
+  return null
+}

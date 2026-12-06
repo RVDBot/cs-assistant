@@ -409,6 +409,43 @@ function initSchema(db: Database.Database) {
     db.exec(`UPDATE email_accounts SET reply_mailbox = 'INBOX' WHERE imap_mailbox != 'INBOX'`)
   } catch {}
 
+  // Order errors from the fulfilment centre: a second, read-only mailbox per account
+  try { db.exec(`ALTER TABLE email_accounts ADD COLUMN order_error_mailbox TEXT NOT NULL DEFAULT ''`) } catch {}
+  try { db.exec(`ALTER TABLE email_accounts ADD COLUMN order_error_last_uid INTEGER`) } catch {}
+  try { db.exec(`ALTER TABLE email_accounts ADD COLUMN order_error_uid_validity TEXT`) } catch {}
+
+  // One item per order and kind of fulfilment error (lib/order-errors.ts). JSON columns:
+  // skus string[], order_data WcOrder, suggestion OrderErrorSuggestion, fixed_address ShippingFields
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS order_errors (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      wc_order_id     INTEGER NOT NULL,
+      order_number    TEXT NOT NULL DEFAULT '',
+      kind            TEXT NOT NULL,
+      message         TEXT NOT NULL,
+      skus            TEXT NOT NULL DEFAULT '[]',
+      status          TEXT NOT NULL DEFAULT 'open',
+      occurrences     INTEGER NOT NULL DEFAULT 1,
+      first_seen      DATETIME NOT NULL,
+      last_seen       DATETIME NOT NULL,
+      conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL,
+      customer_name   TEXT,
+      country         TEXT,
+      order_data      TEXT,
+      suggestion      TEXT,
+      fixed_address   TEXT,
+      fixed_at        DATETIME,
+      resolved_at     DATETIME,
+      seen            INTEGER NOT NULL DEFAULT 0,
+      reopened        INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_errors_status ON order_errors(status, last_seen);
+    CREATE TABLE IF NOT EXISTS order_error_mails (
+      message_id     TEXT PRIMARY KEY,
+      order_error_id INTEGER
+    );
+  `)
+
   // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
   db.exec(`
     CREATE TABLE IF NOT EXISTS todos (
@@ -478,6 +515,9 @@ export interface EmailAccount {
   imap_mailbox: string
   last_uid: number | null
   uid_validity: string | null
+  order_error_mailbox: string
+  order_error_last_uid: number | null
+  order_error_uid_validity: string | null
   poll_since: string | null
   /** Folder for customer replies without the label; only known conversations are taken. NULL: off */
   reply_mailbox: string | null

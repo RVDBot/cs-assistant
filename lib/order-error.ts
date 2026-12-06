@@ -349,7 +349,7 @@ export function recordOrderErrorMailIn(db: Db, p: ParsedOrderError, messageId: s
 
 /**
  * The customer's email is held by a conversation made for an order error that never got a
- * message: hand it, its orders and its order errors to `intoConvId` and remove it, so that
+ * message: hand it, its orders, order errors and returns to `intoConvId` and remove it, so that
  * conversation can take the email. False when there is no such hidden conversation.
  */
 export function absorbHiddenOrderErrorConversation(db: Db, email: string, intoConvId: number): boolean {
@@ -358,10 +358,12 @@ export function absorbHiddenOrderErrorConversation(db: Db, email: string, intoCo
       SELECT c.id FROM conversations c
       WHERE c.customer_email = ? COLLATE NOCASE AND c.id != ?
         AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
-        AND EXISTS (SELECT 1 FROM order_errors e WHERE e.conversation_id = c.id)
+        AND (EXISTS (SELECT 1 FROM order_errors e WHERE e.conversation_id = c.id)
+          OR EXISTS (SELECT 1 FROM returns r WHERE r.conversation_id = c.id))
     `).get(email, intoConvId) as { id: number } | undefined
     if (!hidden) return false
     db.prepare('UPDATE order_errors SET conversation_id = ? WHERE conversation_id = ?').run(intoConvId, hidden.id)
+    db.prepare('UPDATE returns SET conversation_id = ? WHERE conversation_id = ?').run(intoConvId, hidden.id)
     db.prepare('UPDATE OR IGNORE customer_orders SET conversation_id = ? WHERE conversation_id = ?').run(intoConvId, hidden.id)
     db.prepare('DELETE FROM customer_orders WHERE conversation_id = ?').run(hidden.id)
     db.prepare('DELETE FROM conversations WHERE id = ?').run(hidden.id)

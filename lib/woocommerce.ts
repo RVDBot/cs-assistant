@@ -27,6 +27,7 @@ export interface WcAddress {
 }
 
 export interface WcLineItem {
+  id: number
   name: string
   quantity: number
   total: string
@@ -34,6 +35,12 @@ export interface WcLineItem {
   price: number
   product_id: number
   variation_id: number
+  total_tax?: string
+  taxes?: { id: number; total: string }[]
+  /** Product Bundles: the main line's id on a part of a set ('' or absent otherwise). */
+  bundled_by?: number | ''
+  /** Product Bundles: the parts' line ids on a set's main line. */
+  bundled_items?: number[]
 }
 
 export interface WcTrackingItem {
@@ -56,6 +63,10 @@ export interface WcOrder {
   payment_method_title: string
   meta_data: { key: string; value: unknown }[]
   customer_id?: number
+  payment_method?: string
+  /** Earlier refunds; total is negative. */
+  refunds?: { id: number; total: string }[]
+  shipping_lines?: { id: number; method_title: string; total: string; total_tax: string; taxes?: { id: number; total: string }[] }[]
 }
 
 export interface OrderDetails {
@@ -252,7 +263,7 @@ export function toOrderDetails(order: WcOrder): OrderDetails {
     billing: order.billing,
     shipping: order.shipping,
     sameAddress: addressesMatch(order.billing, order.shipping),
-    items: order.line_items.map(i => ({ name: i.name, quantity: i.quantity, total: i.total, sku: i.sku, price: i.price, product_id: i.product_id, variation_id: i.variation_id })),
+    items: order.line_items.map(i => ({ id: i.id, name: i.name, quantity: i.quantity, total: i.total, sku: i.sku, price: i.price, product_id: i.product_id, variation_id: i.variation_id })),
     tracking: parseTracking(order),
     total: order.total,
     currency: order.currency,

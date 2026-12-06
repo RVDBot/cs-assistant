@@ -7,6 +7,7 @@ import {
   fixAddressErrorMessage, orderErrorAccountId, ORDER_ERRORS_SCHEMA, recordOrderErrorMailIn, absorbHiddenOrderErrorConversation,
   type ShippingFields, type ParsedOrderError,
 } from '../lib/order-error.ts'
+import { RETURNS_SCHEMA } from '../lib/returns.ts'
 
 const json = '{"id":66536,"number":"COM2613099","status":"processing","shipping":{"address_1":"Schölkestr 5 1 Etage ","country":"DE"}}'
 
@@ -181,6 +182,7 @@ function storeDb() {
       order_number TEXT NOT NULL, UNIQUE(conversation_id, wc_order_id));
   `)
   db.exec(ORDER_ERRORS_SCHEMA)
+  db.exec(RETURNS_SCHEMA)
   return db
 }
 

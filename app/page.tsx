@@ -10,6 +10,7 @@ import ContextManager from '@/components/ContextManager'
 import KnowledgeBase from '@/components/KnowledgeBase'
 import Logs from '@/components/Logs'
 import OrderErrorCard from '@/components/OrderErrorCard'
+import ReturnCard from '@/components/ReturnCard'
 
 interface Conversation {
   id: number
@@ -26,6 +27,9 @@ export default function Home() {
   const [selectedConvId, setSelectedConvId] = useState<number | null>(null)
   // An order error opens like a chat: its card above the customer's conversation
   const [selectedErrorId, setSelectedErrorId] = useState<number | null>(null)
+  // A return opens its customer's conversation (the block is in the chat), or the card alone
+  const [selectedReturnId, setSelectedReturnId] = useState<number | null>(null)
+  const [returnWithoutConv, setReturnWithoutConv] = useState(false)
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [settingsTab, setSettingsTab] = useState<'general' | undefined>(undefined)
@@ -72,12 +76,14 @@ export default function Home() {
 
   function handleSelect(id: number) {
     setSelectedErrorId(null)
+    setSelectedReturnId(null)
     setSelectedConvId(id)
     setConversation(null)
     setMobileView('chat')
   }
 
   const handleSelectError = useCallback((id: number, conversationId: number | null) => {
+    setSelectedReturnId(null)
     setSelectedErrorId(id)
     setSelectedConvId(conversationId)
     setConversation(null)
@@ -99,6 +105,31 @@ export default function Home() {
       .then((item: { id: number; conversation_id: number | null } | null) => { if (item) handleSelectError(item.id, item.conversation_id) })
       .catch(() => {})
   }, [handleSelectError])
+
+  const handleSelectReturn = useCallback((id: number, conversationId: number | null) => {
+    setSelectedErrorId(null)
+    setSelectedReturnId(id)
+    setReturnWithoutConv(conversationId === null)
+    setSelectedConvId(conversationId)
+    setConversation(null)
+    setMobileView('chat')
+  }, [])
+
+  // A push for a return opens /?return=<id>
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const raw = params.get('return')
+    if (!raw) return
+    params.delete('return')
+    const rest = params.toString()
+    window.history.replaceState(null, '', rest ? `/?${rest}` : '/')
+    const id = Number(raw)
+    if (!Number.isInteger(id) || id <= 0) return
+    fetch(`/api/returns/${id}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then((item: { id: number; conversation_id: number | null } | null) => { if (item) handleSelectReturn(item.id, item.conversation_id) })
+      .catch(() => {})
+  }, [handleSelectReturn])
 
   // Undo for archiving: a toast for a few seconds after a conversation is archived
   const [archivedId, setArchivedId] = useState<number | null>(null)
@@ -136,6 +167,8 @@ export default function Home() {
           onSelect={handleSelect}
           selectedErrorId={selectedErrorId}
           onSelectError={handleSelectError}
+          selectedReturnId={selectedReturnId}
+          onSelectReturn={handleSelectReturn}
           onOpenSettings={() => setShowSettings(true)}
           onOpenContext={() => setShowContext(true)}
           onOpenKnowledge={() => setShowKnowledge(true)}
@@ -145,11 +178,13 @@ export default function Home() {
       {/* Chat window — full screen on mobile when mobileView==='chat', flex-1 on desktop */}
       <div className={`${mobileView === 'chat' ? 'flex' : 'hidden'} md:flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden`}>
         <ChatWindow
-          key={`${selectedErrorId ?? ''}-${selectedConvId}-${refreshKey}`}
+          key={`${selectedErrorId ?? ''}-${selectedReturnId ?? ''}-${selectedConvId}-${refreshKey}`}
           conversationId={selectedConvId}
           header={selectedErrorId
             ? <OrderErrorCard key={selectedErrorId} id={selectedErrorId} onClosed={() => { setSelectedErrorId(null); setSelectedConvId(null); handleBack() }} />
-            : undefined}
+            : selectedReturnId && returnWithoutConv
+              ? <ReturnCard key={selectedReturnId} id={selectedReturnId} onClosed={() => { setSelectedReturnId(null); handleBack() }} />
+              : undefined}
           onConversationLoad={handleConversationLoad}
           onMessageSent={handleMessageSent}
           attachedMedia={attachedMedia}

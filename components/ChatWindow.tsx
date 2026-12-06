@@ -14,6 +14,7 @@ import { safeServeType } from '@/lib/file-types'
 import dynamic from 'next/dynamic'
 import { albumRoles, imageItems, isPhotoLabel } from '@/lib/album'
 import EmailFrame from '@/components/EmailFrame'
+import ReturnCard, { type ReturnItem } from '@/components/ReturnCard'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
 
 // pdf.js is big: only loaded when a pdf is opened in the app
@@ -263,6 +264,19 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     }
   }, [conversationId, onConversationLoad])
 
+  const [returns, setReturns] = useState<ReturnItem[]>([])
+  const loadReturns = useCallback(() => {
+    if (!conversationId) return
+    fetch(`/api/returns?conversation=${conversationId}`)
+      .then(r => (r.ok ? r.json() : []))
+      .then((data: ReturnItem[]) => setReturns(data))
+      .catch(() => {})
+  }, [conversationId])
+  useEffect(() => {
+    setReturns([])
+    loadReturns()
+  }, [loadReturns])
+
   // Set default channel when conversation changes
   useEffect(() => {
     if (!conversation) return
@@ -452,6 +466,23 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   // Photos sent together (Meta delivers an album as separate messages) show as one album
   const albums = useMemo(() => albumRoles(messages), [messages])
   const messagesById = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages])
+  // Returns from the fulfilment centre show as a block at the moment they were processed:
+  // before the first (visible) message that came later, or after the last message
+  const returnsPlaced = useMemo(() => {
+    const before = new Map<number, ReturnItem[]>()
+    const after: ReturnItem[] = []
+    for (const r of returns) {
+      const at = parseDbDate(r.returned_at).getTime()
+      const next = messages.find(m => {
+        const album = albums.get(m.id)
+        return !(album && album.role !== 'lead') && parseDbDate(m.sent_at).getTime() > at
+      })
+      if (next) before.set(next.id, [...(before.get(next.id) || []), r])
+      else after.push(r)
+    }
+    return { before, after }
+  }, [returns, messages, albums])
+  const returnCard = (r: ReturnItem) => <ReturnCard key={`${r.id}-${r.status}`} id={r.id} initial={r} onChanged={loadReturns} />
 
   if (!conversationId && header) {
     return (
@@ -667,7 +698,10 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       <div className="flex-1 overflow-y-auto min-h-0 px-3 md:px-6 py-4 space-y-1">
         {header}
         {messages.length === 0 && (
-          <div className="text-center text-text-tertiary text-sm py-8">{header ? 'Nog geen contact met deze klant' : 'Geen berichten'}</div>
+          <>
+            {returnsPlaced.after.map(returnCard)}
+            <div className="text-center text-text-tertiary text-sm py-8">{header || returns.length ? 'Nog geen contact met deze klant' : 'Geen berichten'}</div>
+          </>
         )}
         {messages.map((msg, i) => {
           // Photos sent together show as one album in the first one's bubble
@@ -696,6 +730,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
 
           return (
             <div key={msg.id} className="fade-in">
+              {returnsPlaced.before.get(msg.id)?.map(returnCard)}
               {showDate && (
                 <div className="flex justify-center my-3">
                   <span className="bg-surface-2 text-text-tertiary text-xs px-3 py-1 rounded-full">
@@ -944,6 +979,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             </div>
           )
         })}
+        {messages.length > 0 && returnsPlaced.after.map(returnCard)}
         <div ref={bottomRef} />
       </div>
 

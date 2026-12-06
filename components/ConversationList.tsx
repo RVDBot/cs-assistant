@@ -2,7 +2,7 @@
 
 import Sheet from './Sheet'
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle } from 'lucide-react'
+import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle, PackageOpen } from 'lucide-react'
 import { formatDate, getLanguageName, formatPhone, formatContactName, parseDbDate } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
@@ -38,21 +38,41 @@ interface OrderErrorItem {
   conversation_id: number | null
 }
 
-type ListEntry = { type: 'conversation'; at: number; conv: Conversation } | { type: 'order-error'; at: number; item: OrderErrorItem }
+/** A return from the fulfilment portal for a customer without messages yet (others show in their chat) */
+interface ReturnItem {
+  id: number
+  title: string
+  order_number: string
+  customer_name: string | null
+  country: string | null
+  item_count: number
+  returned_at: string
+  seen: boolean
+  conversation_id: number | null
+  has_messages: boolean
+}
+
+type ListEntry =
+  | { type: 'conversation'; at: number; conv: Conversation }
+  | { type: 'order-error'; at: number; item: OrderErrorItem }
+  | { type: 'return'; at: number; item: ReturnItem }
 
 interface Props {
   selectedId: number | null
   onSelect: (id: number) => void
   selectedErrorId?: number | null
   onSelectError?: (id: number, conversationId: number | null) => void
+  selectedReturnId?: number | null
+  onSelectReturn?: (id: number, conversationId: number | null) => void
   onOpenSettings: () => void
   onOpenContext: () => void
   onOpenKnowledge: () => void
 }
 
-export default function ConversationList({ selectedId, onSelect, selectedErrorId = null, onSelectError, onOpenSettings, onOpenContext, onOpenKnowledge }: Props) {
+export default function ConversationList({ selectedId, onSelect, selectedErrorId = null, onSelectError, selectedReturnId = null, onSelectReturn, onOpenSettings, onOpenContext, onOpenKnowledge }: Props) {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [orderErrors, setOrderErrors] = useState<OrderErrorItem[]>([])
+  const [returns, setReturns] = useState<ReturnItem[]>([])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -107,6 +127,8 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
       if (!showArchived) {
         const errRes = await fetch('/api/order-errors')
         if (errRes.ok) setOrderErrors(await errRes.json())
+        const retRes = await fetch('/api/returns')
+        if (retRes.ok) setReturns(await retRes.json())
       }
     } catch (e) {
       console.error(e)
@@ -145,9 +167,12 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
   const q = search.toLowerCase()
   const shownErrors = showArchived ? [] : orderErrors.filter(e =>
     !q || e.title.toLowerCase().includes(q) || (e.customer_name || '').toLowerCase().includes(q))
+  const shownReturns = showArchived ? [] : returns.filter(r => !r.has_messages &&
+    (!q || r.title.toLowerCase().includes(q) || (r.customer_name || '').toLowerCase().includes(q)))
   const entries: ListEntry[] = [
     ...filtered.map(conv => ({ type: 'conversation' as const, at: parseDbDate(conv.updated_at).getTime(), conv })),
     ...shownErrors.map(item => ({ type: 'order-error' as const, at: parseDbDate(item.last_seen).getTime(), item })),
+    ...shownReturns.map(item => ({ type: 'return' as const, at: parseDbDate(item.returned_at).getTime(), item })),
   ].sort((a, b) => b.at - a.at)
 
   return (
@@ -267,7 +292,26 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
             {!showArchived && <span className="text-xs opacity-60">Berichten komen binnen via WhatsApp</span>}
           </div>
         )}
-        {entries.map(entry => entry.type === 'order-error' ? (
+        {entries.map(entry => entry.type === 'return' ? (
+          <button
+            key={`return-${entry.item.id}`}
+            onClick={() => onSelectReturn?.(entry.item.id, entry.item.conversation_id)}
+            className={`w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-b border-border/30 text-left ${selectedReturnId === entry.item.id ? 'bg-surface-2' : ''}`}
+          >
+            <div className="w-12 h-12 rounded-full bg-accent/15 text-accent flex items-center justify-center shrink-0">
+              <PackageOpen className="w-6 h-6" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-start justify-between mb-0.5">
+                <span className={`text-text-primary text-sm line-clamp-2 ${entry.item.seen ? 'font-medium' : 'font-bold'}`}>{entry.item.title}</span>
+                <span className="text-text-tertiary text-xs shrink-0 ml-2">{formatDate(entry.item.returned_at)}</span>
+              </div>
+              <span className="text-text-tertiary text-xs truncate block">
+                {[entry.item.customer_name, entry.item.country, `${entry.item.item_count} ${entry.item.item_count === 1 ? 'artikel' : 'artikelen'}`].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+          </button>
+        ) : entry.type === 'order-error' ? (
           <button
             key={`order-error-${entry.item.id}`}
             onClick={() => onSelectError?.(entry.item.id, entry.item.conversation_id)}

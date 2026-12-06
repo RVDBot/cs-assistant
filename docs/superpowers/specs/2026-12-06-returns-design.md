@@ -45,6 +45,7 @@ Toegang: inloggen met e-mail/wachtwoord via Firebase Auth (`identitytoolkit … 
 - Retour als regel in de lijst, of als blok in het klantgesprek als dat er is; knop naar de bestelling.
 - Knop terugbetalen voor de geretourneerde artikelen; hele bestelling retour → hele bestelling plus verzendkosten.
 - Terugbetalen = geld echt terug via Mollie/PayPal (optie A), met bevestiging.
+- Alleen SRS-retouren; SRH (eventvoorraad terug) negeren.
 
 ## Ontwerp
 
@@ -74,7 +75,7 @@ Toegang: inloggen met e-mail/wachtwoord via Firebase Auth (`identitytoolkit … 
 - `return_items`: `bee_doc_id` (PK), `return_id`, `sku`, `quantity`, `bee_id`, `returned_at`, `reason`, `damaged`.
 - Nieuwe regel voor een bestelling met een **open** retour → bij die retour. Anders → nieuwe retour.
 - Bij een nieuwe retour: order ophalen, gesprek zoeken met `matchConversation` (e-mail, dan telefoon). Zonder gesprek: wel een verborgen gesprek aanmaken zoals bij orderfouten (`ensureConversationForOrder`), zodat het AI-paneel en een eerste mail werken.
-- Niet-SRS-ordernummers: zie "Open vraag".
+- Niet-SRS-ordernummers worden genegeerd (alleen gelogd): SRH zijn producten die na een event teruggaan naar voorraad; SRD en SRN zijn van vóór 2024.
 - Bij het samenvoegen van gesprekken (`mergeConversations`) en het opnemen van een verborgen gesprek (`absorbHiddenOrderErrorConversation`, bij handmatig koppelen van een bestelling) verhuizen retouren mee, net als orderfouten.
 
 ### Weergave
@@ -100,9 +101,6 @@ Toegang: inloggen met e-mail/wachtwoord via Firebase Auth (`identitytoolkit … 
 - Betaalmethode zonder automatische terugbetaling (bv. bankoverschrijving): WooCommerce geeft een fout; die wordt getoond, er verandert niets.
 - Het Bee-wachtwoord staat net als de WooCommerce-sleutels onversleuteld in de database van de app.
 - Pushmelding met link `/?return=<id>`.
-
-## Open vraag
-- In 2026 kwamen er naast 60 SRS-regels ook 29 SRH-regels binnen (`SRH3`, `SRH2026-20`): geen webshopbestellingen. SRD en SRN zijn van vóór 2024.
 
 ## Aan de bouwer
 - Iconen, precieze teksten in de kaart, opmaak volgens de bestaande tokens (warning/success), zoals `OrderErrorCard`.

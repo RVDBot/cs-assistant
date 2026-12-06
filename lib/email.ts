@@ -8,6 +8,7 @@ import { parseMailboxes, referencedIds, formCustomerName } from './mailboxes'
 import { stripQuotedHtml, stripQuotedText, htmlToPlainText } from './email-quote'
 import { buildEmailBodies } from './email-signature'
 import { shouldDetectLanguage } from './language'
+import { fetchOrderErrors, sweepOrderErrors } from './order-error-poll'
 import path from 'path'
 import fs from 'fs'
 
@@ -390,6 +391,9 @@ function stripQuotesFromStoredEmails() {
   })()
   console.log(`[email] Citaten verwijderd uit ${changed} van ${rows.length} opgeslagen emails`)
 }
+// Order errors are checked against WooCommerce at most every 30 minutes
+let lastOrderErrorSweep = 0
+const ORDER_ERROR_SWEEP_MS = 30 * 60 * 1000
 
 export function startEmailPolling() {
   if (poll.active) return
@@ -449,6 +453,22 @@ async function pollAllAccounts() {
         console.error(`[email-poll] Fout bij ${account.name}:`, e instanceof Error ? e.message : String(e))
         log('error', 'systeem', `Email polling fout (${account.name})`, { error: e instanceof Error ? e.message : String(e), accountId: account.id })
       }
+      // The fulfilment centre's error mails, in their own label (read-only)
+      if (account.order_error_mailbox?.trim()) {
+        try {
+          await Promise.race([
+            fetchOrderErrors(account),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout na 2 minuten')), 120000)),
+          ])
+        } catch (e) {
+          console.error(`[email-poll] Orderfouten ${account.name}:`, e instanceof Error ? e.message : String(e))
+          log('error', 'systeem', `Orderfouten ophalen mislukt (${account.name})`, { error: e instanceof Error ? e.message : String(e), accountId: account.id })
+        }
+      }
+    }
+    if (Date.now() - lastOrderErrorSweep >= ORDER_ERROR_SWEEP_MS) {
+      lastOrderErrorSweep = Date.now()
+      await sweepOrderErrors().catch(e => log('error', 'systeem', 'Orderfouten afronden mislukt', { error: e instanceof Error ? e.message : String(e) }))
     }
   } catch (e) {
     console.error('[email-poll] Polling fout:', e instanceof Error ? e.message : String(e))

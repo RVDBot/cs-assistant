@@ -28,7 +28,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   if (!(await hasStepUp(req))) return stepUpRequired()
   const body = await req.json()
-  const { name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, reply_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html } = body
+  const { name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, reply_mailbox, order_error_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html } = body
 
   if (!name || !imap_user || !imap_password || !smtp_user || !smtp_password) {
     return NextResponse.json({ error: 'Verplichte velden ontbreken' }, { status: 400 })
@@ -36,8 +36,8 @@ export async function POST(req: NextRequest) {
 
   const db = getDb()
   const result = db.prepare(`
-    INSERT INTO email_accounts (name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, reply_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html, poll_since)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    INSERT INTO email_accounts (name, imap_host, imap_port, imap_user, imap_password, imap_mailbox, reply_mailbox, order_error_mailbox, smtp_host, smtp_port, smtp_user, smtp_password, from_name, signature_html, poll_since)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
   `).run(
     name,
     imap_host || 'imap.gmail.com',
@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
     imap_password,
     parseMailboxes(imap_mailbox).join(', '),
     typeof reply_mailbox === 'string' && reply_mailbox.trim() ? reply_mailbox.trim() : null,
+    typeof order_error_mailbox === 'string' ? order_error_mailbox.trim() : '',
     smtp_host || 'smtp.gmail.com',
     smtp_port || 587,
     smtp_user,
@@ -64,10 +65,10 @@ export async function PUT(req: NextRequest) {
   if (!id) return NextResponse.json({ error: 'ID ontbreekt' }, { status: 400 })
 
   const db = getDb()
-  const current = db.prepare('SELECT * FROM email_accounts WHERE id = ?').get(id) as Record<string, unknown> & { imap_mailbox: string } | undefined
+  const current = db.prepare('SELECT * FROM email_accounts WHERE id = ?').get(id) as Record<string, unknown> & { imap_mailbox: string; order_error_mailbox: string } | undefined
   const serverChanged = !!current && SERVER_FIELDS.some(f => fields[f] !== undefined && String(fields[f]) !== String(current[f]))
   if (serverChanged && !(await hasStepUp(req))) return stepUpRequired()
-  const allowed = ['name', 'enabled', 'imap_host', 'imap_port', 'imap_user', 'imap_password', 'imap_mailbox', 'reply_mailbox', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'from_name', 'signature_html']
+  const allowed = ['name', 'enabled', 'imap_host', 'imap_port', 'imap_user', 'imap_password', 'imap_mailbox', 'reply_mailbox', 'order_error_mailbox', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'from_name', 'signature_html']
 
   for (const key of allowed) {
     if (fields[key] !== undefined) {
@@ -75,6 +76,7 @@ export async function PUT(req: NextRequest) {
       if (fields[key] === '••••••••') continue
       if (key === 'imap_mailbox') fields[key] = parseMailboxes(String(fields[key])).join(', ')
       if (key === 'reply_mailbox') fields[key] = String(fields[key] ?? '').trim() || null
+      if (key === 'order_error_mailbox') fields[key] = String(fields[key]).trim()
       if (key === 'signature_html') fields[key] = fields[key] ? sanitizeSignature(String(fields[key])) || null : null
       db.prepare(`UPDATE email_accounts SET ${key} = ? WHERE id = ?`).run(fields[key], id)
     }
@@ -86,6 +88,10 @@ export async function PUT(req: NextRequest) {
   if (saved) {
     const keep = [...parseMailboxes(saved.imap_mailbox), ...(saved.reply_mailbox ? [saved.reply_mailbox] : [])]
     db.prepare(`DELETE FROM email_mailbox_state WHERE account_id = ? AND mailbox NOT IN (${keep.map(() => '?').join(',')})`).run(id, ...keep)
+  }
+  // Another order-error mailbox: the next poll only notes its position, its history is not imported
+  if (current && fields.order_error_mailbox !== undefined && String(fields.order_error_mailbox).trim() !== current.order_error_mailbox) {
+    db.prepare('UPDATE email_accounts SET order_error_last_uid = NULL, order_error_uid_validity = NULL WHERE id = ?').run(id)
   }
 
   return NextResponse.json({ ok: true })

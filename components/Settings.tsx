@@ -120,6 +120,7 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
     imap_password: string
     imap_mailbox: string
     reply_mailbox?: string | null
+    order_error_mailbox?: string
     smtp_host: string
     signature_html?: string | null
     smtp_port: number
@@ -680,6 +681,8 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                         <p className="text-text-tertiary text-xs">Alle nieuwe mail in deze mappen komt in de app. Meerdere mappen scheiden met een komma. Proton Bridge: <code>Folders/Naam</code> of <code>Labels/Naam</code>. Een nieuwe map begint vanaf nu: mail die er al in staat komt niet mee. Gebruik &quot;Test&quot; om de beschikbare mappen te zien.</p>
                         <Field label="Antwoorden van klanten uit" id="acc_reply_mailbox" value={editingAccount.reply_mailbox ?? ''} onChange={v => setEditingAccount(p => p && ({ ...p, reply_mailbox: v }))} placeholder="INBOX (leeg = uit)" />
                         <p className="text-text-tertiary text-xs">Voor antwoorden die het label niet krijgen, bijvoorbeeld omdat de klant naar een ander adres antwoordt. Uit deze map komt alleen mail van klanten met wie al een gesprek loopt. Hier wordt niets op gelezen gezet.</p>
+                        <Field label="Map met orderfouten" id="acc_order_error_mailbox" value={editingAccount.order_error_mailbox ?? ''} onChange={v => setEditingAccount(p => p && ({ ...p, order_error_mailbox: v }))} placeholder="Labels/Order Error" />
+                        <p className="text-text-tertiary text-xs">Foutmeldingen van het fulfilmentcentrum uit deze map verschijnen als orderfout tussen de gesprekken. Alleen lezen. Leeg = uit.</p>
                       </div>
 
                       <div className="space-y-3">

@@ -9,6 +9,8 @@ import { stripQuotedHtml, stripQuotedText, htmlToPlainText } from './email-quote
 import { buildEmailBodies } from './email-signature'
 import { shouldDetectLanguage } from './language'
 import { fetchOrderErrors, sweepOrderErrors } from './order-error-poll'
+import { beeConfigured } from './bee'
+import { pollReturns } from './returns-poll'
 import path from 'path'
 import fs from 'fs'
 
@@ -395,6 +397,10 @@ function stripQuotesFromStoredEmails() {
 let lastOrderErrorSweep = 0
 let orderErrorSweepRunning = false
 const ORDER_ERROR_SWEEP_MS = 30 * 60 * 1000
+// Returns from the fulfilment portal (Bee Hive) every 15 minutes
+let lastReturnsPoll = 0
+let returnsPollRunning = false
+const RETURNS_POLL_MS = 15 * 60 * 1000
 
 export function startEmailPolling() {
   if (poll.active) return
@@ -474,6 +480,17 @@ async function pollAllAccounts() {
       sweepOrderErrors()
         .catch(e => log('error', 'systeem', 'Orderfouten afronden mislukt', { error: e instanceof Error ? e.message : String(e) }))
         .finally(() => { orderErrorSweepRunning = false })
+    }
+    // In the background too: Bee Hive being slow or down must not hold up mail
+    if (!returnsPollRunning && Date.now() - lastReturnsPoll >= RETURNS_POLL_MS && beeConfigured()) {
+      lastReturnsPoll = Date.now()
+      returnsPollRunning = true
+      Promise.race([
+        pollReturns(),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout na 2 minuten')), 120000)),
+      ])
+        .catch(e => console.error('[returns] Ophalen mislukt:', e instanceof Error ? e.message : String(e)))
+        .finally(() => { returnsPollRunning = false })
     }
   } catch (e) {
     console.error('[email-poll] Polling fout:', e instanceof Error ? e.message : String(e))
@@ -911,6 +928,7 @@ export function mergeConversations(keepId: number, mergeId: number) {
   try { db.prepare('UPDATE customer_orders SET conversation_id = ? WHERE conversation_id = ?').run(keepId, mergeId) } catch {}
   // Order errors follow their customer into the kept conversation
   try { db.prepare('UPDATE order_errors SET conversation_id = ? WHERE conversation_id = ?').run(keepId, mergeId) } catch {}
+  try { db.prepare('UPDATE returns SET conversation_id = ? WHERE conversation_id = ?').run(keepId, mergeId) } catch {}
 
   // Clear unique fields on merge conversation first to free them up
   db.prepare('UPDATE conversations SET customer_phone = NULL, customer_email = NULL WHERE id = ?').run(mergeId)

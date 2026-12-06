@@ -91,6 +91,8 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
     meta_phone_number_id: '',
     meta_waba_id: '',
     meta_verify_token: '',
+    bee_hive_email: '',
+    bee_hive_password: '',
   })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -98,6 +100,7 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
   const [showToken, setShowToken] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [showWcSecret, setShowWcSecret] = useState(false)
+  const [showBeePassword, setShowBeePassword] = useState(false)
   const [showMyParcelKey, setShowMyParcelKey] = useState(false)
   const [webhookUrl, setWebhookUrl] = useState('')
   const [models, setModels] = useState<ModelOption[]>([])
@@ -1016,6 +1019,30 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                     placeholder="••••••••"
                   />
                   <p className="text-text-tertiary text-[11px]">Vul je MyParcel API key in om labels aan te maken vanuit de bestellingen popup.</p>
+
+                  <hr className="border-border" />
+
+                  <h3 className="text-text-primary font-medium text-sm flex items-center gap-2">
+                    <Truck className="w-4 h-4" />
+                    Fulfilment (Bee Hive)
+                  </h3>
+                  <Field
+                    label="E-mail"
+                    id="bee_hive_email"
+                    value={settings.bee_hive_email}
+                    onChange={v => setSettings(p => ({ ...p, bee_hive_email: v }))}
+                    placeholder="naam@speedropeshop.com"
+                  />
+                  <Field
+                    label="Wachtwoord"
+                    id="bee_hive_password"
+                    value={settings.bee_hive_password}
+                    onChange={v => setSettings(p => ({ ...p, bee_hive_password: v }))}
+                    show={showBeePassword}
+                    onToggle={() => setShowBeePassword(!showBeePassword)}
+                    placeholder="••••••••"
+                  />
+                  <p className="text-text-tertiary text-[11px]">De app kijkt elke 15 minuten in Bee Hive of er retouren zijn verwerkt (alleen lezen) en toont ze bij de klant.</p>
                 </>
               )}
 

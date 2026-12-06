@@ -23,9 +23,11 @@ const SETTING_KEYS = [
   'meta_app_secret',
   'meta_phone_number_id',
   'meta_waba_id',
+  'bee_hive_email',
+  'bee_hive_password',
 ]
 
-const SENSITIVE_KEYS = ['twilio_auth_token', 'anthropic_api_key', 'app_password', 'wc_consumer_secret', 'myparcel_api_key', 'meta_access_token', 'meta_app_secret']
+const SENSITIVE_KEYS = ['twilio_auth_token', 'anthropic_api_key', 'app_password', 'wc_consumer_secret', 'myparcel_api_key', 'meta_access_token', 'meta_app_secret', 'bee_hive_password']
 
 export async function GET() {
   const db = getDb()

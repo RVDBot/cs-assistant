@@ -2,6 +2,7 @@ import Database from 'better-sqlite3'
 import path from 'path'
 import fs from 'fs'
 import { ORDER_ERRORS_SCHEMA } from './order-error'
+import { RETURNS_SCHEMA } from './returns'
 
 const DB_PATH = process.env.DATABASE_PATH
   ? path.resolve(process.env.DATABASE_PATH)
@@ -417,6 +418,7 @@ function initSchema(db: Database.Database) {
 
   // One item per order and kind of fulfilment error (schema and rules in lib/order-error.ts)
   db.exec(ORDER_ERRORS_SCHEMA)
+  db.exec(RETURNS_SCHEMA)
 
   // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
   db.exec(`

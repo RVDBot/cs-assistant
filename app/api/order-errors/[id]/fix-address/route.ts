@@ -3,7 +3,7 @@ import { getOrderError, updateOrderError } from '@/lib/order-errors'
 import { fullItem, shippingOf } from '@/lib/order-error-view'
 import { updateOrderShipping, addOrderNote, getOrderById } from '@/lib/woocommerce'
 import { log } from '@/lib/logger'
-import type { ShippingFields } from '@/lib/order-error'
+import { fixAddressErrorMessage, type ShippingFields } from '@/lib/order-error'
 
 function line(a: ShippingFields): string {
   return [a.address_1, a.address_2, `${a.postcode} ${a.city}`.trim(), a.country].filter(s => s && s.trim()).join(', ')
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e)
     log('error', 'systeem', 'Orderfout: adres aanpassen mislukt', { error: message, wcOrderId: item.wc_order_id })
-    return NextResponse.json({ error: message }, { status: 502 })
+    return NextResponse.json({ error: fixAddressErrorMessage(message) }, { status: 502 })
   }
   try {
     await addOrderNote(item.wc_order_id, `Verzendadres aangepast vanuit de CS-app i.v.m. fulfilment-fout: ${before ? line(before) : '?'} → ${line(fields)}.`)

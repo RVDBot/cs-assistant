@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { phoneFromCustomerKey } from '@/lib/meta-format'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
+import { absorbHiddenOrderErrorConversation } from '@/lib/order-error'
 import {
   searchByPhone,
   searchByOrderNumber,
@@ -63,6 +64,8 @@ function saveOrderData(
   if (order.billing.email) {
     const conv = db.prepare('SELECT customer_email FROM conversations WHERE id = ?').get(convId) as { customer_email: string | null } | undefined
     if (conv && !conv.customer_email) {
+      // A conversation made for an order error that never got a message gives the email up
+      absorbHiddenOrderErrorConversation(db, order.billing.email, convId)
       // Only set if no other conversation already uses this email
       const emailInUse = db.prepare('SELECT id FROM conversations WHERE customer_email = ? AND id != ?').get(order.billing.email, convId)
       if (!emailInUse) {

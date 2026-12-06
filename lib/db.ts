@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import path from 'path'
 import fs from 'fs'
+import { ORDER_ERRORS_SCHEMA } from './order-error'
 
 const DB_PATH = process.env.DATABASE_PATH
   ? path.resolve(process.env.DATABASE_PATH)
@@ -414,37 +415,8 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE email_accounts ADD COLUMN order_error_last_uid INTEGER`) } catch {}
   try { db.exec(`ALTER TABLE email_accounts ADD COLUMN order_error_uid_validity TEXT`) } catch {}
 
-  // One item per order and kind of fulfilment error (lib/order-errors.ts). JSON columns:
-  // skus string[], order_data WcOrder, suggestion OrderErrorSuggestion, fixed_address ShippingFields
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS order_errors (
-      id              INTEGER PRIMARY KEY AUTOINCREMENT,
-      wc_order_id     INTEGER NOT NULL,
-      order_number    TEXT NOT NULL DEFAULT '',
-      kind            TEXT NOT NULL,
-      message         TEXT NOT NULL,
-      skus            TEXT NOT NULL DEFAULT '[]',
-      status          TEXT NOT NULL DEFAULT 'open',
-      occurrences     INTEGER NOT NULL DEFAULT 1,
-      first_seen      DATETIME NOT NULL,
-      last_seen       DATETIME NOT NULL,
-      conversation_id INTEGER REFERENCES conversations(id) ON DELETE SET NULL,
-      customer_name   TEXT,
-      country         TEXT,
-      order_data      TEXT,
-      suggestion      TEXT,
-      fixed_address   TEXT,
-      fixed_at        DATETIME,
-      resolved_at     DATETIME,
-      seen            INTEGER NOT NULL DEFAULT 0,
-      reopened        INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE INDEX IF NOT EXISTS idx_order_errors_status ON order_errors(status, last_seen);
-    CREATE TABLE IF NOT EXISTS order_error_mails (
-      message_id     TEXT PRIMARY KEY,
-      order_error_id INTEGER
-    );
-  `)
+  // One item per order and kind of fulfilment error (schema and rules in lib/order-error.ts)
+  db.exec(ORDER_ERRORS_SCHEMA)
 
   // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
   db.exec(`

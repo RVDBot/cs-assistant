@@ -42,7 +42,7 @@ export async function buildSuggestion(item: OrderErrorRow, order: WcOrder): Prom
       if (line.variation_id > 0 && line.product_id) {
         const variations = await getVariations(line.product_id)
         variant = variantLabel(variations.find(v => v.id === line.variation_id)?.attributes || [])
-        alternatives = pickAlternatives(name, variations, sku)
+        alternatives = pickAlternatives(name, variations, item.skus)
       }
       items.push({ sku, name, variant, quantity: line.quantity, alternatives })
     }

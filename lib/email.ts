@@ -393,6 +393,7 @@ function stripQuotesFromStoredEmails() {
 }
 // Order errors are checked against WooCommerce at most every 30 minutes
 let lastOrderErrorSweep = 0
+let orderErrorSweepRunning = false
 const ORDER_ERROR_SWEEP_MS = 30 * 60 * 1000
 
 export function startEmailPolling() {
@@ -466,9 +467,13 @@ async function pollAllAccounts() {
         }
       }
     }
-    if (Date.now() - lastOrderErrorSweep >= ORDER_ERROR_SWEEP_MS) {
+    // In the background: one WooCommerce call per open item must not hold up the next mail poll
+    if (!orderErrorSweepRunning && Date.now() - lastOrderErrorSweep >= ORDER_ERROR_SWEEP_MS) {
       lastOrderErrorSweep = Date.now()
-      await sweepOrderErrors().catch(e => log('error', 'systeem', 'Orderfouten afronden mislukt', { error: e instanceof Error ? e.message : String(e) }))
+      orderErrorSweepRunning = true
+      sweepOrderErrors()
+        .catch(e => log('error', 'systeem', 'Orderfouten afronden mislukt', { error: e instanceof Error ? e.message : String(e) }))
+        .finally(() => { orderErrorSweepRunning = false })
     }
   } catch (e) {
     console.error('[email-poll] Polling fout:', e instanceof Error ? e.message : String(e))

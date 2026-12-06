@@ -2,7 +2,7 @@
 import { getDb } from './db'
 import { toOrderDetails, type WcOrder } from './woocommerce'
 import {
-  occurrencePlan, followUp, matchConversation, orderLanguage,
+  recordOrderErrorMailIn, matchConversation, orderLanguage,
   type ParsedOrderError, type OrderErrorKind, type OrderErrorStatus, type OrderErrorSuggestion, type ShippingFields,
 } from './order-error'
 
@@ -47,41 +47,9 @@ function fromDb(row: Record<string, unknown> | undefined): OrderErrorRow | undef
   }
 }
 
-/**
- * Stores one fulfilment mail. Null when this mail (Message-ID) was stored before. A repeat of an
- * open error counts on the same item; a repeat after a fix reopens it; otherwise a new item.
- */
-export function recordOrderErrorMail(p: ParsedOrderError, messageId: string, receivedAt: string): { id: number; created: boolean; process: boolean; push: boolean } | null {
-  const db = getDb()
-  return db.transaction(() => {
-    if (messageId && db.prepare('SELECT 1 FROM order_error_mails WHERE message_id = ?').get(messageId)) return null
-    const existing = db.prepare('SELECT id, status, message, skus, order_data IS NOT NULL AS has_order FROM order_errors WHERE wc_order_id = ? AND kind = ? ORDER BY id DESC LIMIT 1')
-      .get(p.wcOrderId, p.kind) as { id: number; status: OrderErrorStatus; message: string; skus: string; has_order: number } | undefined
-    const plan = occurrencePlan(existing ?? null)
-    let id: number
-    if (plan === 'create' || !existing) {
-      id = Number(db.prepare(`
-        INSERT INTO order_errors (wc_order_id, order_number, kind, message, skus, first_seen, last_seen)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(p.wcOrderId, p.orderNumber, p.kind, p.message, JSON.stringify(p.skus), receivedAt, receivedAt).lastInsertRowid)
-    } else {
-      id = existing.id
-      db.prepare(`
-        UPDATE order_errors SET occurrences = occurrences + 1, last_seen = ?, message = ?, skus = ?,
-          status = CASE WHEN ? THEN 'open' ELSE status END,
-          reopened = CASE WHEN ? THEN 1 ELSE reopened END,
-          seen = CASE WHEN ? THEN 0 ELSE seen END
-        WHERE id = ?
-      `).run(receivedAt, p.message, JSON.stringify(p.skus), plan === 'reopen' ? 1 : 0, plan === 'reopen' ? 1 : 0, plan === 'reopen' ? 1 : 0, id)
-    }
-    if (messageId) db.prepare('INSERT INTO order_error_mails (message_id, order_error_id) VALUES (?, ?)').run(messageId, id)
-    const next = followUp({
-      plan,
-      hadOrderData: !!existing?.has_order,
-      messageChanged: !!existing && (existing.message !== p.message || existing.skus !== JSON.stringify(p.skus)),
-    })
-    return { id, created: plan === 'create', ...next }
-  })()
+/** Stores one fulfilment mail (see recordOrderErrorMailIn). */
+export function recordOrderErrorMail(p: ParsedOrderError, messageId: string, receivedAt: string) {
+  return recordOrderErrorMailIn(getDb(), p, messageId, receivedAt)
 }
 
 export function getOrderError(id: number): OrderErrorRow | undefined {

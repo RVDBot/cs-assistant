@@ -261,8 +261,8 @@ export async function generateAnswer(params: {
   attachments?: string[]
   /** An order problem reported by the fulfilment centre (lib/order-error.ts orderErrorPromptContext) */
   orderContext?: string
-  /** The customer has not written: the first message to them, about the order problem */
-  firstMessage?: boolean
+  /** With an order problem: 'first' = nothing said about it yet, 'reminder' = we wrote and they have not answered */
+  orderMode?: 'first' | 'reminder' | 'reply'
 }): Promise<{ dutch: string; customerLang: string }> {
   const now = new Date()
   const greet = shouldGreet(params.transcript, now, params.channel)
@@ -283,9 +283,11 @@ Channel: ${params.channel === 'email' ? 'email' : 'WhatsApp'}. Customer language
 ${params.transcript.length ? transcriptLines(params.transcript) : '(no messages yet)'}
 ${params.orderContext ? `\n## Order problem\n${params.orderContext}\n` : ''}
 ## Instructions for this reply
-- ${params.firstMessage
+- ${params.orderMode === 'first'
     ? 'The customer has not written to us about this. Write the first message to the customer about the problem with their order described under "Order problem": explain it briefly; when that section gives a corrected address, ask them to confirm it, and when it lists alternatives, ask them to choose one (name and variant). Never mention stock numbers.'
-    : "Reply to the customer's most recent message(s); earlier messages are context."}
+    : params.orderMode === 'reminder'
+      ? 'We already wrote to the customer about the problem under "Order problem" and they have not answered yet. Write a short, friendly reminder that refers to our earlier message and asks again for what we need. Never mention stock numbers.'
+      : "Reply to the customer's most recent message(s); earlier messages are context."}
 - ${greetingRule}
 ${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}`
 

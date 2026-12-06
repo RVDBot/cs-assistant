@@ -1,5 +1,6 @@
 import { getDb } from './db'
 import { phoneFromCustomerKey } from './meta-format'
+import type { ShippingFields, WooVariation } from './order-error'
 
 function getCredentials() {
   const db = getDb()
@@ -31,6 +32,8 @@ export interface WcLineItem {
   total: string
   sku: string
   price: number
+  product_id: number
+  variation_id: number
 }
 
 export interface WcTrackingItem {
@@ -151,7 +154,11 @@ async function wcFetch(endpoint: string, params: Record<string, string> = {}): P
 }
 
 /** A write to the WooCommerce API. A key without write access gets a message that says how to fix it. */
-async function wcPost(endpoint: string, body: unknown): Promise<unknown> {
+async function wcPost(
+  endpoint: string,
+  body: unknown,
+  noAccessMessage = 'De WooCommerce-sleutel mag geen bestellingen aanmaken. Zet hem in WordPress op Lezen/Schrijven.',
+): Promise<unknown> {
   const { storeUrl, consumerKey, consumerSecret } = getCredentials()
   if (!storeUrl || !consumerKey || !consumerSecret) throw new Error('WooCommerce niet geconfigureerd')
   const url = new URL(`${storeUrl}/wp-json/wc/v3/${endpoint}`)
@@ -164,7 +171,7 @@ async function wcPost(endpoint: string, body: unknown): Promise<unknown> {
     body: JSON.stringify(body),
   })
   if (res.status === 401 || res.status === 403) {
-    throw new Error('De WooCommerce-sleutel mag geen bestellingen aanmaken. Zet hem in WordPress op Lezen/Schrijven.')
+    throw new Error(noAccessMessage)
   }
   if (!res.ok) {
     const detail = await res.json().then((j: { message?: string }) => j?.message || '', () => '')
@@ -175,6 +182,34 @@ async function wcPost(endpoint: string, body: unknown): Promise<unknown> {
 
 export async function createOrder(body: unknown): Promise<WcOrder> {
   return await wcPost('orders', body) as WcOrder
+}
+
+/** Replaces the order's shipping address (WooCommerce takes POST for an update). */
+export async function updateOrderShipping(orderId: number, fields: ShippingFields): Promise<WcOrder> {
+  return await wcPost(`orders/${orderId}`, { shipping: fields },
+    'De WooCommerce-sleutel mag geen bestellingen aanpassen. Zet hem in WordPress op Lezen/Schrijven.') as WcOrder
+}
+
+export async function getProduct(id: number): Promise<{ id: number; name: string; permalink: string } | null> {
+  try {
+    const p = await wcFetch(`products/${id}`) as { id: number; name: string; permalink: string }
+    return { id: p.id, name: p.name, permalink: p.permalink }
+  } catch {
+    return null
+  }
+}
+
+export async function getVariations(productId: number): Promise<WooVariation[]> {
+  const list = await wcFetch(`products/${productId}/variations`, { per_page: '100' }) as WooVariation[]
+  return list.map(v => ({
+    id: v.id, sku: v.sku || '', attributes: v.attributes || [], stock_status: v.stock_status,
+    stock_quantity: typeof v.stock_quantity === 'number' ? v.stock_quantity : null, permalink: v.permalink || '',
+  }))
+}
+
+/** Recent delivered orders, as examples of addresses the fulfilment centre accepted. */
+export async function recentCompletedOrders(): Promise<WcOrder[]> {
+  return await wcFetch('orders', { status: 'completed', per_page: '100' }) as WcOrder[]
 }
 
 /** A private note on the order, only visible to the team. */
@@ -217,7 +252,7 @@ export function toOrderDetails(order: WcOrder): OrderDetails {
     billing: order.billing,
     shipping: order.shipping,
     sameAddress: addressesMatch(order.billing, order.shipping),
-    items: order.line_items.map(i => ({ name: i.name, quantity: i.quantity, total: i.total, sku: i.sku, price: i.price })),
+    items: order.line_items.map(i => ({ name: i.name, quantity: i.quantity, total: i.total, sku: i.sku, price: i.price, product_id: i.product_id, variation_id: i.variation_id })),
     tracking: parseTracking(order),
     total: order.total,
     currency: order.currency,

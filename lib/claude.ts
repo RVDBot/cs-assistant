@@ -4,6 +4,7 @@ import { getKnowledgeContext } from './knowledge'
 import { getClient, resolveModel, requestParams, webTools, getWebsiteDomain, type Effort } from './models'
 import { formatNow, formatTimestamp, dayPart, shouldGreet, attachmentsRule, type DayPart } from './conversation-context'
 import { cleanShipAddress, labelText, productFromTitle, type ShipAddress } from './shipping'
+import type { ShippingFields } from './order-error'
 
 export function logTokens(conversationId: number | null | undefined, callType: string, usage: { input_tokens: number; output_tokens: number }) {
   try {
@@ -441,5 +442,91 @@ Call propose_todo with your answer.`
     ship: !!input.ship,
     product: labelText(input.product || '') || (input.ship ? productFromTitle(title) : ''),
     address: address?.address_1 ? address : null,
+  }
+}
+
+const ADDRESS_TOOL: Anthropic.Tool = {
+  name: 'propose_address',
+  description: 'Deliver the corrected shipping address. Call this exactly once.',
+  strict: true,
+  input_schema: {
+    type: 'object',
+    properties: {
+      address_1: { type: 'string', description: 'Street and house number (with a short addition such as "a" only when that is part of the number)' },
+      address_2: { type: 'string', description: 'Second line: floor, apartment, building, company or c/o. Empty when there is none.' },
+      postcode: { type: 'string' },
+      city: { type: 'string' },
+      country: { type: 'string', description: 'ISO 3166-1 alpha-2 code, e.g. DE' },
+      explanation: { type: 'string', description: 'One short sentence in Dutch saying what you changed, or that the address cannot be corrected from our side and why.' },
+    },
+    required: ['address_1', 'address_2', 'postcode', 'city', 'country', 'explanation'],
+    additionalProperties: false,
+  },
+}
+
+/**
+ * Proposes a corrected shipping address after the fulfilment centre rejected it. Only the layout
+ * and obvious typos change: never a street, number, postcode or city that is not in the order.
+ */
+export async function suggestAddressFix(params: {
+  message: string
+  shipping: ShippingFields
+  houseNumber: string
+  addition: string
+  examples: { address_1: string; address_2: string }[]
+}): Promise<ShippingFields & { explanation: string }> {
+  const model = await resolveModel()
+  const s = params.shipping
+  const text = `Our fulfilment centre rejected the shipping address of a web shop order (Speed Rope Shop). Propose the corrected address the team can save in the order.
+
+Rules:
+- Only change the layout (which part goes in which line) and obvious typos or stray spaces. Street + house number go in address_1; floor, apartment, building, company or c/o go in address_2.
+- Never invent or guess a street, house number, postcode or city that is not in the order.
+- If the address cannot be corrected from our side (for example something is missing), return the current fields unchanged and say so in explanation.
+- explanation: one short sentence in Dutch.
+
+Fulfilment centre message: ${params.message}
+
+Shipping address in the order:
+address_1: ${s.address_1}
+address_2: ${s.address_2}
+postcode: ${s.postcode}
+city: ${s.city}
+country: ${s.country}
+House number field: ${params.houseNumber || '(empty)'}; house number addition field: ${params.addition || '(empty)'}
+${params.examples.length ? `\nAddresses from the same country that the fulfilment centre accepted (address_1 | address_2):\n${params.examples.map(e => `- ${e.address_1} | ${e.address_2}`).join('\n')}\n` : ''}
+Call propose_address with your answer.`
+
+  const messages: Anthropic.MessageParam[] = [{ role: 'user', content: text }]
+  let toolUse: Anthropic.ToolUseBlock | undefined
+  for (let round = 0; round < 2 && !toolUse; round++) {
+    const response = await getClient().messages.create({
+      model,
+      max_tokens: 2000,
+      ...requestParams(model, 'low'),
+      messages,
+      tools: [ADDRESS_TOOL],
+      tool_choice: { type: 'auto' },
+    })
+    logTokens(null, 'order_error_address', response.usage)
+    assertNotRefused(response)
+    toolUse = response.content.find(
+      (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use' && b.name === ADDRESS_TOOL.name,
+    )
+    if (!toolUse) {
+      messages.push({ role: 'assistant', content: response.content })
+      messages.push({ role: 'user', content: 'Call propose_address now with your answer.' })
+    }
+  }
+  if (!toolUse) throw new Error('Claude gaf geen adresvoorstel terug')
+  const a = toolUse.input as Partial<ShippingFields & { explanation: string }>
+  const str = (v: unknown, fallback: string) => (typeof v === 'string' ? v.trim() : fallback)
+  return {
+    address_1: str(a.address_1, s.address_1),
+    address_2: str(a.address_2, s.address_2),
+    postcode: str(a.postcode, s.postcode),
+    city: str(a.city, s.city),
+    country: str(a.country, s.country).toUpperCase(),
+    explanation: str(a.explanation, ''),
   }
 }

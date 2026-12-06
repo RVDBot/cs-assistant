@@ -169,6 +169,7 @@ async function wcPost(
   endpoint: string,
   body: unknown,
   noAccessMessage = 'De WooCommerce-sleutel mag geen bestellingen aanmaken. Zet hem in WordPress op Lezen/Schrijven.',
+  timeoutMs = 20000,
 ): Promise<unknown> {
   const { storeUrl, consumerKey, consumerSecret } = getCredentials()
   if (!storeUrl || !consumerKey || !consumerSecret) throw new Error('WooCommerce niet geconfigureerd')
@@ -177,7 +178,7 @@ async function wcPost(
   url.searchParams.set('consumer_secret', consumerSecret)
   const res = await fetch(url.toString(), {
     method: 'POST',
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(timeoutMs),
     headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -199,6 +200,15 @@ export async function createOrder(body: unknown): Promise<WcOrder> {
 export async function updateOrderShipping(orderId: number, fields: ShippingFields): Promise<WcOrder> {
   return await wcPost(`orders/${orderId}`, { shipping: fields },
     'De WooCommerce-sleutel mag geen bestellingen aanpassen. Zet hem in WordPress op Lezen/Schrijven.') as WcOrder
+}
+
+/**
+ * Refunds through WooCommerce; with api_refund the payment provider (Mollie, PayPal) pays the money
+ * back. A provider can take a while, hence the longer timeout.
+ */
+export async function createRefund(orderId: number, body: object): Promise<{ id: number; amount: string }> {
+  return await wcPost(`orders/${orderId}/refunds`, body,
+    'De WooCommerce-sleutel mag geen terugbetalingen doen. Zet hem in WordPress op Lezen/Schrijven.', 60000) as { id: number; amount: string }
 }
 
 export async function getProduct(id: number): Promise<{ id: number; name: string; permalink: string } | null> {

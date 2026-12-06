@@ -289,3 +289,29 @@ export function recordReturnLineIn(db: Db, line: ReturnLine, now: string = new D
     return { returnId, created: !open }
   })()
 }
+
+const REFUND_LOCK_MS = 10 * 60 * 1000
+
+/**
+ * Takes the refund lock in one statement: only an open return without a running refund gets it,
+ * so a double click or a second tab never refunds twice. A lock older than 10 minutes (a refund
+ * whose answer never came) is free again; by then WooCommerce shows whether it went through.
+ */
+export function claimRefundIn(db: Db, id: number, now: string = new Date().toISOString()): boolean {
+  const stale = new Date(Date.parse(now) - REFUND_LOCK_MS).toISOString()
+  return db.prepare(`
+    UPDATE returns SET refunding_since = ?
+    WHERE id = ? AND status = 'open' AND (refunding_since IS NULL OR refunding_since < ?)
+  `).run(now, id, stale).changes === 1
+}
+
+/** Ends a refund: with a result the return is refunded, without one the lock is freed. */
+export function finishRefundIn(db: Db, id: number, result: { id: number; amount: number; at: string } | null): void {
+  if (result) {
+    db.prepare(`
+      UPDATE returns SET status = 'refunded', refund_id = ?, refund_amount = ?, refunded_at = ?, refunding_since = NULL WHERE id = ?
+    `).run(result.id, result.amount, result.at, id)
+  } else {
+    db.prepare('UPDATE returns SET refunding_since = NULL WHERE id = ?').run(id)
+  }
+}

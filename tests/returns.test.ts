@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import Database from 'better-sqlite3'
 import {
   firestoreValue, parseReturnItem, RETURNS_SCHEMA, recordReturnLineIn, planRefund, refundTotal, refundRequest,
-  refundErrorMessage, returnTitle, returnPromptContext,
+  refundErrorMessage, returnTitle, returnPromptContext, claimRefundIn, finishRefundIn,
 } from '../lib/returns.ts'
 import { ORDER_ERRORS_SCHEMA, absorbHiddenOrderErrorConversation } from '../lib/order-error.ts'
 import type { WcOrder } from '../lib/woocommerce.ts'
@@ -199,4 +199,25 @@ test('a hidden conversation made for a return hands its return over', () => {
   assert.equal(absorbHiddenOrderErrorConversation(db, 'k@x.it', real), true)
   assert.equal((db.prepare('SELECT conversation_id FROM returns WHERE id = ?').get(r.returnId) as { conversation_id: number }).conversation_id, real)
   assert.equal(db.prepare('SELECT 1 FROM conversations WHERE id = ?').get(hidden), undefined)
+})
+
+test('refund lock: a second click or tab gets no lock while the first runs; a stuck lock frees after 10 minutes', () => {
+  const db = returnsDb()
+  const r = recordReturnLineIn(db, parseReturnItem(doc('1', 'SR_SR080402'))!)!
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T10:00:00.000Z'), true)
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T10:00:01.000Z'), false)
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T10:09:59.000Z'), false)
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T10:10:01.000Z'), true)
+})
+
+test('refund lock: done marks it refunded and no lock is given again; a failure frees the lock', () => {
+  const db = returnsDb()
+  const r = recordReturnLineIn(db, parseReturnItem(doc('1', 'SR_SR080402'))!)!
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T10:00:00.000Z'), true)
+  finishRefundIn(db, r.returnId, null)
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T10:00:01.000Z'), true)
+  finishRefundIn(db, r.returnId, { id: 777, amount: 137, at: '2026-12-06T10:00:05.000Z' })
+  assert.deepEqual(db.prepare('SELECT status, refund_id, refund_amount, refunded_at, refunding_since FROM returns WHERE id = ?').get(r.returnId),
+    { status: 'refunded', refund_id: 777, refund_amount: 137, refunded_at: '2026-12-06T10:00:05.000Z', refunding_since: null })
+  assert.equal(claimRefundIn(db, r.returnId, '2026-12-06T11:00:00.000Z'), false)
 })

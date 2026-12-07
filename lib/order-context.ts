@@ -43,9 +43,27 @@ export function needsLiveStatus(order: PromptOrder, now: Date, days = 60): boole
   return order.tracking.length > 0 && ageInDays(order, now) <= days
 }
 
-/** The Shipment Tracking plugin stores unix seconds; some stores write a date. */
-export function shippedDate(raw: string): string | null {
-  const value = (raw || '').trim()
+/**
+ * The tracking items with every field as text: the Shipment Tracking plugin stores the ship date as
+ * a number (unix seconds), and older cached orders may have numbers elsewhere too.
+ */
+export function normalizeTracking(items: unknown): PromptOrder['tracking'] {
+  if (!Array.isArray(items)) return []
+  const text = (v: unknown) => (v === null || v === undefined ? '' : String(v)).trim()
+  return items
+    .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+    .map(t => ({
+      tracking_provider: text(t.tracking_provider),
+      tracking_number: text(t.tracking_number),
+      tracking_link: text(t.tracking_link),
+      date_shipped: text(t.date_shipped),
+    }))
+    .filter(t => t.tracking_number)
+}
+
+/** The Shipment Tracking plugin stores unix seconds (as a number); some stores write a date. */
+export function shippedDate(raw: unknown): string | null {
+  const value = (raw === null || raw === undefined ? '' : String(raw)).trim()
   if (!value) return null
   const date = /^\d{9,11}$/.test(value) ? new Date(Number(value) * 1000) : new Date(value)
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null
@@ -104,11 +122,12 @@ export function ordersPromptContext(
       const differs = from && !sameEmail(email, from) ? ' (differs from the address the customer writes from)' : ''
       lines.push(`  E-mail address in the order: ${email}${differs}`)
     }
-    if (!o.tracking.length) {
+    const tracking = normalizeTracking(o.tracking)
+    if (!tracking.length) {
       lines.push('  No tracking code yet.')
       continue
     }
-    for (const t of o.tracking) {
+    for (const t of tracking) {
       const shipped = shippedDate(t.date_shipped)
       const parts = [`${t.tracking_provider || linkSite(t.tracking_link) || 'Carrier'} ${t.tracking_number}`]
       if (shipped) parts.push(`shipped ${shipped}`)

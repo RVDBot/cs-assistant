@@ -112,3 +112,13 @@ test('without a carrier name the site of the tracking link names the carrier', (
   const tracking = [{ tracking_provider: '', tracking_number: 'Q75', tracking_link: 'https://www.colisprive.com/moncolis/pages/detailColis.aspx?numColis=Q75', date_shipped: '' }]
   assert.match(ordersPromptContext([order('COM1', '2026-12-02T10:00:00', { tracking })], {}, null), /Parcel: colisprive\.com Q75/)
 })
+
+test('the ship date stored as a number (as the shop does) is read too', () => {
+  assert.equal(shippedDate(1796900000 as unknown as string), '2026-12-10')
+})
+
+test('tracking details stored as numbers do not break the context', () => {
+  const tracking = [{ tracking_provider: 'PostNL', tracking_number: 375123 as unknown as string, tracking_link: '', date_shipped: 1796900000 as unknown as string }]
+  const text = ordersPromptContext([order('COM1', '2026-12-02T10:00:00', { tracking })], {}, 'jan@gmail.com')
+  assert.match(text, /PostNL 375123, shipped 2026-12-10/)
+})

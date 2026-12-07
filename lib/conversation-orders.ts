@@ -5,7 +5,7 @@ import { NextRequest } from 'next/server'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
 import { GET as findOrders } from '@/app/api/orders/route'
-import { recentOrders, needsLiveStatus, ordersPromptContext, type PromptOrder } from '@/lib/order-context'
+import { recentOrders, needsLiveStatus, ordersPromptContext, normalizeTracking, type PromptOrder } from '@/lib/order-context'
 import { fetchParcelStatus } from '@/lib/tracking'
 import { carrierOf, type ParcelStatus } from '@/lib/tracking-status'
 import { readTrackingPage } from '@/lib/linked-pages'
@@ -24,7 +24,7 @@ function linkedOrders(conversationId: number): PromptOrder[] {
   return rows.flatMap(r => {
     try {
       const o = JSON.parse(r.order_data) as PromptOrder
-      return o && o.number ? [{ ...o, items: o.items || [], tracking: o.tracking || [] }] : []
+      return o && o.number ? [{ ...o, number: String(o.number), items: o.items || [], tracking: normalizeTracking(o.tracking) }] : []
     } catch { return [] }
   })
 }

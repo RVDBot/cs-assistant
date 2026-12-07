@@ -255,7 +255,8 @@ function parseTracking(order: WcOrder): WcTrackingItem[] {
       t.tracking_number || '',
       t.custom_tracking_link || t.tracking_link || ''
     ),
-    date_shipped: t.date_shipped || '',
+    // Stored as unix seconds, a number: kept as text like the other fields
+    date_shipped: t.date_shipped ? String(t.date_shipped) : '',
   })).filter(t => t.tracking_number)
 }
 

@@ -273,6 +273,12 @@ function transcriptLines(transcript: TranscriptMessage[]): string {
     .join('\n')
 }
 
+/** Pages behind the links the team member put in an instruction (lib/linked-pages.ts) */
+function linkedPagesSection(pages?: { url: string; content: string }[]): string {
+  if (!pages?.length) return ''
+  return `\n## Pages the team member referred to\nOnly what is literally in this text counts. Never state a status, date or other fact about a page that is not in its text here (for a tracking page: no delivery status or date unless it is written below).\n${pages.map(p => `### ${p.url}\n${p.content}`).join('\n\n')}\n`
+}
+
 const ordersRules = `- Use "This customer's orders" only when the conversation is about an order, a delivery or a parcel; do not bring up orders they did not ask about.
 - When they ask where their parcel is or when it arrives: say in plain words what the live status shows (delivered and when, or the latest step and the expected delivery) and give the tracking link. Translate carrier wording and codes in capitals (such as OUT_FOR_DELIVERY) into normal words; never quote them. Do not say you checked or looked something up. If the live status is unknown, give the tracking link and the ship date. If the order they mean is not listed, say the team will check, or ask for the order number.
 - If the e-mail address in the order differs from the address the customer writes from, or looks misspelled (such as gmial.com or hotmail.con), and the customer missed an order confirmation or tracking mail or asks about one, tell them which address is in the order so they can check it. Never say the address was changed.
@@ -294,6 +300,8 @@ export async function generateAnswer(params: {
   orderMode?: 'first' | 'reminder' | 'reply'
   /** The customer's orders with parcel status and the e-mail address in the order (lib/order-context.ts) */
   customerOrders?: string
+  /** Pages behind links in the team member's instructions */
+  fetchedPages?: { url: string; content: string }[]
 }): Promise<DraftAnswer> {
   const now = new Date()
   const greet = shouldGreet(params.transcript, now, params.channel)
@@ -320,7 +328,7 @@ ${params.orderContext ? `\n## Order problem or return\n${params.orderContext}\n`
       ? 'We already wrote to the customer about what is under "Order problem or return" and they have not answered yet. Write a short, friendly reminder that refers to our earlier message and asks again for what we need. Never mention stock numbers.'
       : "Reply to the customer's most recent message(s); earlier messages are context."}
 - ${greetingRule}
-${params.customerOrders ? ordersRules : ''}${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}`
+${params.customerOrders ? ordersRules : ''}${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}${linkedPagesSection(params.fetchedPages)}`
 
   const userContent: Anthropic.ContentBlockParam[] = [
     ...(params.images || []).map((img): Anthropic.ImageBlockParam => ({
@@ -348,9 +356,7 @@ export async function improveAnswer(params: {
   conversationId?: number
   fetchedPages?: { url: string; content: string }[]
 }): Promise<DraftAnswer> {
-  const fetched = params.fetchedPages?.length
-    ? `\n## Pages the team member referred to\n${params.fetchedPages.map(p => `### ${p.url}\n${p.content}`).join('\n\n')}\n`
-    : ''
+  const fetched = linkedPagesSection(params.fetchedPages)
 
   const text = `The team member wants the draft reply changed.
 

@@ -11,6 +11,7 @@ import { shippingOf } from '@/lib/order-error-view'
 import { currentReturnForConversation, returnLines } from '@/lib/returns-store'
 import { returnPromptContext } from '@/lib/returns'
 import { gatherCustomerOrders } from '@/lib/conversation-orders'
+import { fetchLinkedPages } from '@/lib/linked-pages'
 
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
@@ -103,7 +104,11 @@ export async function POST(req: NextRequest) {
     // The customer's orders, where each recent parcel is now, and the e-mail address in the order.
     // Only a mail conversation has an address the customer writes from (on WhatsApp the address
     // on the conversation was copied from the order, so comparing it would say nothing).
-    const customerOrders = await gatherCustomerOrders(conv.id, channel === 'email' ? conv.customer_email : null).catch(() => undefined)
+    // Links in the team member's instructions (a tracking link): read like the improve box does
+    const [customerOrders, fetchedPages] = await Promise.all([
+      gatherCustomerOrders(conv.id, channel === 'email' ? conv.customer_email : null).catch(() => undefined),
+      typeof pre_context === 'string' ? fetchLinkedPages(pre_context).catch(() => []) : Promise.resolve([]),
+    ])
     const result = await generateAnswer({
       transcript,
       customerLanguage: conv.detected_language,
@@ -121,6 +126,7 @@ export async function POST(req: NextRequest) {
       }) : undefined,
       attachments: attached,
       customerOrders,
+      fetchedPages,
     })
     // The score goes with the draft. Context or files from the team: an automatic reply
     // would not have them, so the confidence overview leaves those drafts out.

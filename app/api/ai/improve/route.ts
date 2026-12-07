@@ -1,39 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { improveAnswer } from '@/lib/claude'
-import { validateExternalUrl } from '@/lib/security'
-import { safeFetch } from '@/lib/ip-guard'
 import { log } from '@/lib/logger'
 import { recordInstruction } from '@/lib/learning'
-
-function extractUrls(text: string): string[] {
-  return text.match(/https?:\/\/[^\s]+/g) || []
-}
-
-async function fetchPageText(url: string): Promise<string> {
-  try {
-    // H3 fix: validate URL before fetching
-    const check = validateExternalUrl(url)
-    if (!check.valid) return ''
-
-    const res = await safeFetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CS-Assistant/1.0)' },
-      signal: AbortSignal.timeout(10000),
-    })
-    const html = await res.text()
-    // Strip tags, collapse whitespace, limit length
-    const text = html
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/<style[\s\S]*?<\/style>/gi, '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 6000)
-    return text
-  } catch {
-    return ''
-  }
-}
+import { fetchLinkedPages } from '@/lib/linked-pages'
 
 export async function POST(req: NextRequest) {
   const { conversation_id, current_answer, instruction } = await req.json()
@@ -55,12 +25,7 @@ export async function POST(req: NextRequest) {
   `).get(conversation_id) as { content: string } | undefined
 
   // Fetch any URLs mentioned in the instruction so Claude can use the content
-  const urls = extractUrls(instruction)
-  const fetchedPages: { url: string; content: string }[] = []
-  for (const url of urls) {
-    const content = await fetchPageText(url)
-    if (content) fetchedPages.push({ url, content })
-  }
+  const fetchedPages = await fetchLinkedPages(instruction)
 
   try {
     const result = await improveAnswer({

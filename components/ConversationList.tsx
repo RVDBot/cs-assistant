@@ -2,7 +2,7 @@
 
 import Sheet from './Sheet'
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle, PackageOpen } from 'lucide-react'
+import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle, PackageOpen, Package } from 'lucide-react'
 import { formatDate, getLanguageName, formatPhone, formatContactName, parseDbDate } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
@@ -21,7 +21,12 @@ interface Conversation {
   last_message: string | null
   unread_count: number
   is_archived: number
+  /** Why a search result was found: an order, the name/address/phone, or a message (with a snippet) */
+  match?: { kind: 'order' | 'contact' | 'message'; text: string }
 }
+
+/** From this many characters the server searches all messages and orders, archive included */
+const SEARCH_MIN = 3
 
 /** An order error from the fulfilment centre, shown between the conversations */
 interface OrderErrorItem {
@@ -74,6 +79,9 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
   const [orderErrors, setOrderErrors] = useState<OrderErrorItem[]>([])
   const [returns, setReturns] = useState<ReturnItem[]>([])
   const [search, setSearch] = useState('')
+  const [searchResults, setSearchResults] = useState<Conversation[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [searchNote, setSearchNote] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [menuOpen, setMenuOpen] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
@@ -155,6 +163,36 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
   const { pull, dragging, armed, refreshing } = usePullToRefresh(scrollRef, refresh)
   const settle = dragging ? '' : 'transition-[transform,opacity] duration-300 ease-out'
 
+  // Search on the server (every message, the orders, the archive), shortly after typing stops
+  useEffect(() => {
+    const q = search.trim()
+    if (q.length < SEARCH_MIN) {
+      setSearchResults(null)
+      setSearching(false)
+      setSearchNote(null)
+      return
+    }
+    const ctrl = new AbortController()
+    setSearching(true)
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/conversations/search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal })
+        const data = await res.json() as {
+          results?: Conversation[]; orderLookupError?: string; unmatchedOrder?: { number: string; name: string }
+        }
+        setSearchResults(data.results || [])
+        setSearchNote(data.unmatchedOrder
+          ? `${data.unmatchedOrder.number} is van ${data.unmatchedOrder.name || 'een klant'}, die hier nog geen gesprek heeft`
+          : data.orderLookupError ? `Bestelling opzoeken in de webshop lukte niet: ${data.orderLookupError}` : null)
+      } catch (e) {
+        if (!(e instanceof DOMException && e.name === 'AbortError')) setSearchResults(null)
+      } finally {
+        if (!ctrl.signal.aborted) setSearching(false)
+      }
+    }, 300)
+    return () => { clearTimeout(timer); ctrl.abort() }
+  }, [search])
+
   const filtered = conversations.filter(c => {
     const q = search.toLowerCase()
     return (
@@ -164,13 +202,22 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
     )
   })
 
+  // Search results from the server, with the live row (unread count, last message) where the list has it
+  const live = new Map(conversations.map(c => [c.id, c]))
+  const shownConversations = searchResults && search.trim().length >= SEARCH_MIN
+    ? [
+        ...searchResults.map(r => ({ ...(live.get(r.id) || r), match: r.match })),
+        ...filtered.filter(c => !searchResults.some(r => r.id === c.id)),
+      ]
+    : filtered
+
   const q = search.toLowerCase()
   const shownErrors = showArchived ? [] : orderErrors.filter(e =>
     !q || e.title.toLowerCase().includes(q) || (e.customer_name || '').toLowerCase().includes(q))
   const shownReturns = showArchived ? [] : returns.filter(r => !r.has_messages &&
     (!q || r.title.toLowerCase().includes(q) || (r.customer_name || '').toLowerCase().includes(q)))
   const entries: ListEntry[] = [
-    ...filtered.map(conv => ({ type: 'conversation' as const, at: parseDbDate(conv.updated_at).getTime(), conv })),
+    ...shownConversations.map(conv => ({ type: 'conversation' as const, at: parseDbDate(conv.updated_at).getTime(), conv })),
     ...shownErrors.map(item => ({ type: 'order-error' as const, at: parseDbDate(item.last_seen).getTime(), item })),
     ...shownReturns.map(item => ({ type: 'return' as const, at: parseDbDate(item.returned_at).getTime(), item })),
   ].sort((a, b) => b.at - a.at)
@@ -285,7 +332,18 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
         {loading && (
           <div className="flex items-center justify-center h-20 text-text-tertiary text-sm">Laden...</div>
         )}
-        {!loading && entries.length === 0 && (
+        {search.trim().length >= SEARCH_MIN && (searching || searchNote) && (
+          <div className="px-4 py-2 text-xs text-text-tertiary border-b border-border/30">
+            {searching ? 'Zoeken in berichten en bestellingen…' : searchNote}
+          </div>
+        )}
+        {!loading && entries.length === 0 && search.trim() && !searching && (
+          <div className="flex flex-col items-center justify-center h-40 text-text-tertiary text-sm gap-2">
+            <Search className="w-10 h-10 opacity-30" />
+            <span>Niets gevonden</span>
+          </div>
+        )}
+        {!loading && entries.length === 0 && !search.trim() && (
           <div className="flex flex-col items-center justify-center h-40 text-text-tertiary text-sm gap-2">
             {showArchived ? <Archive className="w-10 h-10 opacity-30" /> : <MessageCircle className="w-10 h-10 opacity-30" />}
             <span>{showArchived ? 'Geen gearchiveerde gesprekken' : 'Geen gesprekken'}</span>
@@ -349,8 +407,18 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
                 <span className="text-text-tertiary text-xs shrink-0 ml-2">{formatDate(conv.updated_at)}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-text-tertiary text-xs truncate">{conv.last_message || 'Nieuw gesprek'}</span>
+                {conv.match && conv.match.kind !== 'contact' ? (
+                  <span className="text-text-secondary text-xs truncate flex items-center gap-1 min-w-0">
+                    {conv.match.kind === 'order' && <Package className="w-3 h-3 shrink-0 text-accent" />}
+                    <span className="truncate">{conv.match.text}</span>
+                  </span>
+                ) : (
+                  <span className="text-text-tertiary text-xs truncate">{conv.last_message || 'Nieuw gesprek'}</span>
+                )}
                 <div className="flex items-center gap-1 shrink-0">
+                  {!!conv.is_archived && !showArchived && (
+                    <span className="text-[10px] text-text-tertiary bg-surface-2 px-1.5 py-0.5 rounded-full">Gearchiveerd</span>
+                  )}
                   {conv.customer_phone && <MessageSquare className="w-3 h-3 text-text-tertiary" />}
                   {conv.customer_email && <Mail className="w-3 h-3 text-text-tertiary" />}
                   <span className="text-[10px] text-text-tertiary bg-surface-2 px-1.5 py-0.5 rounded-full">

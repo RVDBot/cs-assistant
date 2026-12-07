@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { phoneFromCustomerKey } from '@/lib/meta-format'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
-import { absorbHiddenOrderErrorConversation } from '@/lib/order-error'
+import { saveOrderData } from '@/lib/order-store'
 import { lookupEmails } from '@/lib/order-lookup'
 import {
   searchByPhone,
@@ -31,58 +31,6 @@ function cachedOrderToDetails(row: DbOrder): (OrderDetails & { matchSources: str
     const matchSources: string[] = JSON.parse(row.match_sources || '[]')
     return { ...details, matchSources }
   } catch { return null }
-}
-
-function saveOrderData(
-  db: ReturnType<typeof getDb>,
-  convId: number,
-  order: WcOrder,
-  details: OrderDetails,
-  sources: string[]
-) {
-  // Merge match_sources with existing ones
-  const existing = db.prepare(
-    'SELECT match_sources FROM customer_orders WHERE conversation_id = ? AND wc_order_id = ?'
-  ).get(convId, order.id) as { match_sources: string } | undefined
-
-  let mergedSources = sources
-  if (existing) {
-    const prev: string[] = JSON.parse(existing.match_sources || '[]')
-    mergedSources = [...new Set([...prev, ...sources])]
-  }
-
-  db.prepare(
-    `INSERT INTO customer_orders (conversation_id, wc_order_id, order_number, customer_email, order_data, match_sources)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(conversation_id, wc_order_id) DO UPDATE SET
-       order_data = excluded.order_data,
-       order_number = excluded.order_number,
-       customer_email = excluded.customer_email,
-       match_sources = ?`
-  ).run(convId, order.id, order.number, order.billing.email || '', JSON.stringify(details), JSON.stringify(mergedSources), JSON.stringify(mergedSources))
-
-  // Copy billing email to conversation if conversation has no email yet
-  if (order.billing.email) {
-    const conv = db.prepare('SELECT customer_email FROM conversations WHERE id = ?').get(convId) as { customer_email: string | null } | undefined
-    if (conv && !conv.customer_email) {
-      // A conversation made for an order error that never got a message gives the email up
-      absorbHiddenOrderErrorConversation(db, order.billing.email, convId)
-      // Only set if no other conversation already uses this email
-      const emailInUse = db.prepare('SELECT id FROM conversations WHERE customer_email = ? AND id != ?').get(order.billing.email, convId)
-      if (!emailInUse) {
-        db.prepare('UPDATE conversations SET customer_email = ? WHERE id = ?').run(order.billing.email, convId)
-      }
-    }
-  }
-
-  // Gesprek zonder naam (toont nu het telefoonnummer) krijgt de naam uit het factuuradres.
-  // Een naam die al bestaat — handmatig of uit een e-mail — blijft staan.
-  const billingName = `${order.billing.first_name || ''} ${order.billing.last_name || ''}`.trim()
-  if (billingName) {
-    db.prepare(
-      `UPDATE conversations SET customer_name = ? WHERE id = ? AND (customer_name IS NULL OR TRIM(customer_name) = '')`
-    ).run(billingName, convId)
-  }
 }
 
 function markSynced(db: ReturnType<typeof getDb>, convId: number, watermark: string) {

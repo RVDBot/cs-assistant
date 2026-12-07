@@ -10,6 +10,7 @@ import { orderErrorPromptContext, orderMessageMode } from '@/lib/order-error'
 import { shippingOf } from '@/lib/order-error-view'
 import { currentReturnForConversation, returnLines } from '@/lib/returns-store'
 import { returnPromptContext } from '@/lib/returns'
+import { gatherCustomerOrders } from '@/lib/conversation-orders'
 
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest) {
 
   const db = getDb()
   const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(conversation_id) as {
-    id: number; customer_phone: string | null; customer_name: string | null; detected_language: string
+    id: number; customer_phone: string | null; customer_email: string | null; customer_name: string | null; detected_language: string
   } | undefined
 
   if (!conv) return NextResponse.json({ error: 'Not found' }, { status: 404 })
@@ -99,6 +100,10 @@ export async function POST(req: NextRequest) {
   // Files the team attached in the reply box (the invoice): the answer says they are attached
   const attached: string[] = Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : []
   try {
+    // The customer's orders, where each recent parcel is now, and the e-mail address in the order.
+    // Only a mail conversation has an address the customer writes from (on WhatsApp the address
+    // on the conversation was copied from the order, so comparing it would say nothing).
+    const customerOrders = await gatherCustomerOrders(conv.id, channel === 'email' ? conv.customer_email : null).catch(() => undefined)
     const result = await generateAnswer({
       transcript,
       customerLanguage: conv.detected_language,
@@ -115,6 +120,7 @@ export async function POST(req: NextRequest) {
         firstSeen: problemSince,
       }) : undefined,
       attachments: attached,
+      customerOrders,
     })
     // The score goes with the draft. Context or files from the team: an automatic reply
     // would not have them, so the confidence overview leaves those drafts out.

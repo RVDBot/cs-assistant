@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { sendWhatsAppText, providerName, providerLogCategory } from '@/lib/whatsapp'
 import { sendEmail, getAccountForConversation, getEmailAccounts, getEmailAccountById } from '@/lib/email'
-import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
+import { takeDraft, settleDraftScore, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
+import { sentOutcome } from '@/lib/confidence'
 import { log } from '@/lib/logger'
 import { emailAttachments } from '@/lib/media'
 import { validStoredMedia } from '@/lib/file-types'
@@ -102,6 +103,8 @@ export async function POST(req: NextRequest) {
   const customerMessage = lastInboundDutch(conversation_id)
   const finalAnswer = answer_dutch || answer_customer_lang
   const edited = !!draft && (draft.instructions.length > 0 || draft.draft.trim() !== finalAnswer.trim())
+  // For the confidence overview: sent as the AI wrote it, or after corrections
+  if (draft?.scoreId) settleDraftScore(draft.scoreId, sentOutcome(draft.instructions, draft.draft, finalAnswer))
   if (customerMessage && edited) {
     learnFromInteraction({
       conversationId: conversation_id,

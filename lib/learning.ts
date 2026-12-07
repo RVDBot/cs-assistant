@@ -4,16 +4,41 @@ import { logTokens } from './claude'
 import { getClient, resolveModel, requestParams, getWebsiteDomain } from './models'
 import { KNOWLEDGE_TOPICS, getFacts, getKnowledgeFile, addFact, updateFact, type FactSource } from './knowledge'
 import { log } from './logger'
+import type { DraftOutcome } from './confidence'
 
 // ---- AI-concepten per gesprek ----
 
-export function recordDraft(conversationId: number, draftDutch: string) {
-  getDb().prepare(`
-    INSERT INTO ai_drafts (conversation_id, draft_dutch, instructions, created_at)
-    VALUES (?, ?, '[]', CURRENT_TIMESTAMP)
+export interface DraftScore {
+  confidence: number
+  reason: string
+  channel: 'whatsapp' | 'email'
+  /** The team gave the AI context before generating: an automatic reply would not have it */
+  withContext: boolean
+}
+
+// A new draft replaces the previous one; a score nobody acted on yet becomes 'regenerated'.
+export function recordDraft(conversationId: number, draftDutch: string, score?: DraftScore) {
+  const db = getDb()
+  const previous = db.prepare('SELECT score_id FROM ai_drafts WHERE conversation_id = ?').get(conversationId) as { score_id: number | null } | undefined
+  if (previous?.score_id) settleDraftScore(previous.score_id, 'regenerated')
+  const scoreId = score
+    ? Number(db.prepare(`
+        INSERT INTO ai_draft_scores (conversation_id, channel, confidence, reason, with_context) VALUES (?, ?, ?, ?, ?)
+      `).run(conversationId, score.channel, score.confidence, score.reason, score.withContext ? 1 : 0).lastInsertRowid)
+    : null
+  db.prepare(`
+    INSERT INTO ai_drafts (conversation_id, draft_dutch, instructions, score_id, created_at)
+    VALUES (?, ?, '[]', ?, CURRENT_TIMESTAMP)
     ON CONFLICT(conversation_id) DO UPDATE SET
-      draft_dutch = excluded.draft_dutch, instructions = '[]', created_at = CURRENT_TIMESTAMP
-  `).run(conversationId, draftDutch)
+      draft_dutch = excluded.draft_dutch, instructions = '[]', score_id = excluded.score_id, created_at = CURRENT_TIMESTAMP
+  `).run(conversationId, draftDutch, scoreId)
+}
+
+/** What the team did with a scored draft; the first outcome stays. */
+export function settleDraftScore(scoreId: number, outcome: DraftOutcome) {
+  getDb().prepare(`
+    UPDATE ai_draft_scores SET outcome = ?, decided_at = CURRENT_TIMESTAMP WHERE id = ? AND outcome IS NULL
+  `).run(outcome, scoreId)
 }
 
 // Een verbetering zonder bekend concept (bv. na een herstart) begint een nieuw concept
@@ -27,13 +52,13 @@ export function recordInstruction(conversationId: number, instruction: string, d
   db.prepare('UPDATE ai_drafts SET instructions = ? WHERE conversation_id = ?').run(JSON.stringify(list), conversationId)
 }
 
-export function takeDraft(conversationId: number): { draft: string; instructions: string[] } | null {
+export function takeDraft(conversationId: number): { draft: string; instructions: string[]; scoreId: number | null } | null {
   const db = getDb()
-  const row = db.prepare('SELECT draft_dutch, instructions FROM ai_drafts WHERE conversation_id = ?').get(conversationId) as
-    { draft_dutch: string; instructions: string } | undefined
+  const row = db.prepare('SELECT draft_dutch, instructions, score_id FROM ai_drafts WHERE conversation_id = ?').get(conversationId) as
+    { draft_dutch: string; instructions: string; score_id: number | null } | undefined
   if (!row) return null
   db.prepare('DELETE FROM ai_drafts WHERE conversation_id = ?').run(conversationId)
-  return { draft: row.draft_dutch, instructions: JSON.parse(row.instructions) }
+  return { draft: row.draft_dutch, instructions: JSON.parse(row.instructions), scoreId: row.score_id }
 }
 
 // ---- Leren ----

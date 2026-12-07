@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Sparkles, Send, Copy, Loader2, Languages, X, ChevronDown, FileText } from 'lucide-react'
 import { getLanguageName, LANGUAGE_NAMES } from '@/lib/utils'
+import ConfidenceBar from './ConfidenceBar'
 
 interface Conversation {
   id: number
@@ -15,6 +16,14 @@ interface Conversation {
 interface AIAnswer {
   dutch: string
   customerLang: string
+  /** How sure the AI is the team sends it unchanged (0–100); missing on older answers */
+  confidence?: number | null
+  reason?: string
+}
+
+/** The answer as the generate and improve routes return it */
+function toAnswer(data: { dutch: string; customerLang: string; confidence?: number | null; reason?: string }): AIAnswer {
+  return { dutch: data.dutch, customerLang: data.customerLang, confidence: data.confidence ?? null, reason: data.reason || '' }
 }
 
 interface ConvState {
@@ -130,14 +139,14 @@ export default function AIPanel({ conversation, attachedMedia = [], onMessageSen
           cache.current[forConvId] = {
             ...cache.current[forConvId],
             generating: false,
-            answer: data.error ? null : { dutch: data.dutch, customerLang: data.customerLang },
+            answer: data.error ? null : toAnswer(data),
             error: data.error ?? null,
           }
         }
         return
       }
       if (data.error) throw new Error(data.error)
-      patch({ answer: { dutch: data.dutch, customerLang: data.customerLang } })
+      patch({ answer: toAnswer(data) })
       fetchTokens(forConvId)
     } catch (e) {
       if (activeConvId.current !== forConvId) return
@@ -175,13 +184,13 @@ export default function AIPanel({ conversation, attachedMedia = [], onMessageSen
             ...cache.current[forConvId],
             improving: false,
             improveInput: '',
-            answer: data.error ? currentAnswer : { dutch: data.dutch, customerLang: data.customerLang },
+            answer: data.error ? currentAnswer : toAnswer(data),
           }
         }
         return
       }
       if (data.error) throw new Error(data.error)
-      patch({ answer: { dutch: data.dutch, customerLang: data.customerLang }, improveInput: '' })
+      patch({ answer: toAnswer(data), improveInput: '' })
       fetchTokens(forConvId)
     } catch (e) {
       if (activeConvId.current !== forConvId) return
@@ -381,6 +390,9 @@ export default function AIPanel({ conversation, attachedMedia = [], onMessageSen
                 ↑ Woord-voor-woord vertaling in {langName} voor de klant
               </p>
             )}
+
+            {/* How sure the AI is that this goes out unchanged */}
+            {typeof answer.confidence === 'number' && <ConfidenceBar value={answer.confidence} reason={answer.reason} />}
 
             {/* Improve section */}
             <div className="space-y-1.5">

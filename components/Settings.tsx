@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react'
 import SignatureEditor from './SignatureEditor'
 import SecuritySettings from '@/components/SecuritySettings'
 import RecoverMissed from '@/components/RecoverMissed'
+import ConfidenceOverview from '@/components/ConfidenceOverview'
 import MetaWhatsAppSettings from '@/components/MetaWhatsAppSettings'
 import MetaTemplates from '@/components/MetaTemplates'
 import { withStepUp } from '@/components/stepUp'
@@ -962,6 +963,9 @@ export default function Settings({ onClose, onOpenLogs, initialTab }: Props) {
                   ) : (
                     <p className="text-text-tertiary text-xs">Nog geen tokengebruik geregistreerd.</p>
                   )}
+
+                  <hr className="border-border" />
+                  <ConfidenceOverview />
                 </>
               )}
 

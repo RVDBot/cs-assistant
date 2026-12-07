@@ -446,6 +446,25 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE todos ADD COLUMN wc_order_id INTEGER`) } catch {}
   try { db.exec(`ALTER TABLE todos ADD COLUMN wc_order_number TEXT`) } catch {}
 
+  // How sure the AI was of each generated draft and what the team did with it
+  // (lib/confidence.ts): shows later from which percentage replies could go out unreviewed.
+  // outcome NULL = nobody acted on it yet; with_context = the team gave the AI context first.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ai_draft_scores (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER,
+      channel         TEXT,
+      confidence      INTEGER NOT NULL,
+      reason          TEXT,
+      with_context    INTEGER NOT NULL DEFAULT 0,
+      outcome         TEXT,
+      created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      decided_at      DATETIME,
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE SET NULL
+    );
+  `)
+  try { db.exec(`ALTER TABLE ai_drafts ADD COLUMN score_id INTEGER`) } catch {}
+
   // Migrate old single-account settings to email_accounts table
   try {
     const oldUser = (db.prepare("SELECT value FROM settings WHERE key = 'email_imap_user'").get() as { value: string } | undefined)?.value

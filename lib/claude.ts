@@ -5,6 +5,7 @@ import { getClient, resolveModel, requestParams, webTools, getWebsiteDomain, typ
 import { formatNow, formatTimestamp, dayPart, shouldGreet, attachmentsRule, type DayPart } from './conversation-context'
 import { cleanShipAddress, labelText, productFromTitle, type ShipAddress } from './shipping'
 import type { ShippingFields } from './order-error'
+import { clampConfidence } from './confidence'
 
 export function logTokens(conversationId: number | null | undefined, callType: string, usage: { input_tokens: number; output_tokens: number }) {
   try {
@@ -120,20 +121,43 @@ const ANSWER_TOOL: Anthropic.Tool = {
         type: 'string',
         description: "The same reply in the customer's language",
       },
+      confidence: {
+        type: 'integer',
+        description: `Your estimate, from 0 to 100, of how likely the team member sends this reply exactly as written, without changing anything. Be honest and calibrated: this number will decide whether replies may later go out without review. Lower it when facts the reply needs were not in the knowledge base or on the website, or the reply says the team will check; when the customer asks for something the team must decide or do (refund, replacement, shipment, exception, discount) or about an order or delivery you cannot see; when the question is unclear or only partly answered; when the customer is upset or complaining. Use 90 or higher only for a clear question fully answered by facts you found, or a simple reply such as thanks or a confirmation.`,
+      },
+      confidence_reason: {
+        type: 'string',
+        description: 'In Dutch, at most about 12 words: the main reason for doubt, or why it can be sent as is. Example: "Levertijd naar Zwitserland niet gevonden".',
+      },
     },
-    required: ['answer_dutch', 'answer_customer_lang'],
+    required: ['answer_dutch', 'answer_customer_lang', 'confidence', 'confidence_reason'],
     additionalProperties: false,
   },
 }
 
-function extractAnswer(response: Anthropic.Message): { dutch: string; customerLang: string } | null {
+export interface DraftAnswer {
+  dutch: string
+  customerLang: string
+  /** How likely the team sends it unchanged, 0–100; null when the AI gave no number */
+  confidence: number | null
+  /** Why, in a few Dutch words */
+  reason: string
+}
+
+function extractAnswer(response: Anthropic.Message): DraftAnswer | null {
   const toolUse = response.content.find(
     (b): b is Anthropic.ToolUseBlock => b.type === 'tool_use' && b.name === ANSWER_TOOL.name,
   )
   if (!toolUse) return null
-  const input = toolUse.input as { answer_dutch?: string; answer_customer_lang?: string }
+  const input = toolUse.input as { answer_dutch?: string; answer_customer_lang?: string; confidence?: unknown; confidence_reason?: unknown }
   if (!input.answer_dutch && !input.answer_customer_lang) return null
-  return { dutch: input.answer_dutch || '', customerLang: input.answer_customer_lang || input.answer_dutch || '' }
+  return {
+    dutch: input.answer_dutch || '',
+    customerLang: input.answer_customer_lang || input.answer_dutch || '',
+    // A strict schema cannot hold a range, so the number is kept within 0–100 here
+    confidence: clampConfidence(input.confidence),
+    reason: typeof input.confidence_reason === 'string' ? input.confidence_reason.trim().slice(0, 200) : '',
+  }
 }
 
 // Draait tot Claude provide_answer aanroept. Tussendoor kan Claude op de website zoeken;
@@ -145,7 +169,7 @@ async function runAnswer(params: {
   effort: Effort
   callType: string
   conversationId?: number
-}): Promise<{ dutch: string; customerLang: string }> {
+}): Promise<DraftAnswer> {
   const model = await resolveModel()
   const client = getClient()
   const tools: Anthropic.ToolUnion[] = [ANSWER_TOOL, ...webTools(model, getWebsiteDomain())]
@@ -218,7 +242,7 @@ You can search and open pages on ${domain} with web_search and web_fetch. Produc
 Most conversations are WhatsApp chats: one ongoing thread, not a series of separate letters. Reply the way an experienced colleague types in a chat: direct, natural, and short. Answer what was asked, do not repeat what was already said earlier in the thread, and do not sign off with a name or closing formula. Whether to open with a greeting is decided for you per request; follow that instruction exactly.
 
 ## Output
-Deliver the reply by calling provide_answer once: answer_dutch is the reply in Dutch for the team member, answer_customer_lang is the same reply in the customer's language (identical to the Dutch text when the customer writes Dutch).`
+Deliver the reply by calling provide_answer once: answer_dutch is the reply in Dutch for the team member, answer_customer_lang is the same reply in the customer's language (identical to the Dutch text when the customer writes Dutch). Add confidence and confidence_reason: your honest estimate of how likely the team member sends this reply unchanged, and why.`
 }
 
 // Recente antwoorden van het team als stijlvoorbeeld. Alleen inhoudelijke berichten
@@ -263,7 +287,7 @@ export async function generateAnswer(params: {
   orderContext?: string
   /** With an order problem: 'first' = nothing said about it yet, 'reminder' = we wrote and they have not answered */
   orderMode?: 'first' | 'reminder' | 'reply'
-}): Promise<{ dutch: string; customerLang: string }> {
+}): Promise<DraftAnswer> {
   const now = new Date()
   const greet = shouldGreet(params.transcript, now, params.channel)
   const part = dayPart(now)
@@ -316,7 +340,7 @@ export async function improveAnswer(params: {
   customerLanguage: string
   conversationId?: number
   fetchedPages?: { url: string; content: string }[]
-}): Promise<{ dutch: string; customerLang: string }> {
+}): Promise<DraftAnswer> {
   const fetched = params.fetchedPages?.length
     ? `\n## Pages the team member referred to\n${params.fetchedPages.map(p => `### ${p.url}\n${p.content}`).join('\n\n')}\n`
     : ''

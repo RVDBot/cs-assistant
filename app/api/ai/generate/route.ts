@@ -94,12 +94,16 @@ export async function POST(req: NextRequest) {
     sentAt: parseDbTime(m.sent_at),
   }))
 
+  // Without a customer message (the AI writes first about an order problem) it is an email
+  const channel = !lastInbound || lastInbound.channel === 'email' ? 'email' : 'whatsapp'
+  // Files the team attached in the reply box (the invoice): the answer says they are attached
+  const attached: string[] = Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : []
   try {
     const result = await generateAnswer({
       transcript,
       customerLanguage: conv.detected_language,
       customerName: conv.customer_name,
-      channel: !lastInbound || lastInbound.channel === 'email' ? 'email' : 'whatsapp',
+      channel,
       conversationId: conv.id,
       preContext: pre_context || '',
       images,
@@ -110,10 +114,16 @@ export async function POST(req: NextRequest) {
         outbound: messages.filter(m => m.direction === 'outbound').map(m => m.sent_at),
         firstSeen: problemSince,
       }) : undefined,
-      // Files the team attached in the reply box (the invoice): the answer says they are attached
-      attachments: Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : [],
+      attachments: attached,
     })
-    recordDraft(conv.id, result.dutch)
+    // The score goes with the draft. Context or files from the team: an automatic reply
+    // would not have them, so the confidence overview leaves those drafts out.
+    recordDraft(conv.id, result.dutch, result.confidence === null ? undefined : {
+      confidence: result.confidence,
+      reason: result.reason,
+      channel,
+      withContext: !!(typeof pre_context === 'string' && pre_context.trim()) || attached.length > 0,
+    })
     return NextResponse.json(result)
   } catch (e) {
     log('error', 'ai', 'Antwoord genereren mislukt', { error: e instanceof Error ? e.message : String(e) }, conv.id)

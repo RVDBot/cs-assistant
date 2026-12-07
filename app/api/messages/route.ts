@@ -6,7 +6,7 @@ import { sendEmail, getAccountForConversation } from '@/lib/email'
 import { log } from '@/lib/logger'
 import { emailAttachments } from '@/lib/media'
 import { isSafeMediaId } from '@/lib/file-types'
-import { takeDraft, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
+import { takeDraft, settleDraftScore, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
 
 export async function POST(req: NextRequest) {
   const body = await req.json()
@@ -95,6 +95,8 @@ export async function POST(req: NextRequest) {
   // een AI-concept klaarstond dat niet gebruikt werd. Korte berichten ("Top, fijne dag!")
   // leren niets en kosten alleen een aanroep.
   const draft = takeDraft(conversation_id)
+  // For the confidence overview: the AI draft was set aside for the team member's own text
+  if (draft?.scoreId) settleDraftScore(draft.scoreId, 'manual')
   const customerMessage = lastInboundDutch(conversation_id)
   if (content && content.trim().length >= 20 && customerMessage) {
     learnFromInteraction({

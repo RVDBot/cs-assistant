@@ -219,13 +219,13 @@ export function refundConflicts(plan: RefundPlan, sel: RefundSelection, refunded
 }
 
 /**
- * After processing a return: a recent one that is new, or that only now got its conversation (the
- * first try to fetch the order failed), brings that conversation to the top (bump, when linked) and
- * sends a push. Old returns, like the first run's backlog, do neither.
+ * What a recent return still needs: one push, and once, bringing its conversation to the top (only
+ * a conversation with messages; a hidden one shows as a list row). Both are stored when done, so a
+ * run that stopped halfway (a restart, an error) is finished by the next one. Old returns, like the
+ * first run's backlog, get neither.
  */
-export function linkFollowUp(r: { created: boolean; wasLinked: boolean; nowLinked: boolean; recent: boolean }): { bump: boolean; push: boolean } {
-  const fresh = r.recent && (r.created || (!r.wasLinked && r.nowLinked))
-  return { bump: fresh && r.nowLinked, push: fresh }
+export function returnFollowUp(r: { recent: boolean; pushed: boolean; bumped: boolean; linked: boolean; hasMessages: boolean }): { bump: boolean; push: boolean } {
+  return { bump: r.recent && !r.bumped && r.linked && r.hasMessages, push: r.recent && !r.pushed }
 }
 
 /** The body for WooCommerce's POST orders/{id}/refunds: money back through the payment provider, no restocking. */
@@ -293,7 +293,9 @@ export const RETURNS_SCHEMA = `
     refund_amount   REAL,
     refunded_at     TEXT,
     refunding_since TEXT,
-    seen            INTEGER NOT NULL DEFAULT 0
+    seen            INTEGER NOT NULL DEFAULT 0,
+    pushed          INTEGER NOT NULL DEFAULT 0,
+    bumped          INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS idx_returns_status ON returns(status);
   CREATE INDEX IF NOT EXISTS idx_returns_conversation ON returns(conversation_id);

@@ -22,6 +22,8 @@ export interface ReturnRow {
   refunded_at: string | null
   refunding_since: string | null
   seen: number
+  pushed: number
+  bumped: number
 }
 
 export interface ReturnItemRow { bee_doc_id: string; sku: string; quantity: number; returned_at: string; reason: string; damaged: number }
@@ -72,7 +74,7 @@ export function conversationHasMessages(conversationId: number | null): boolean 
 }
 
 type UpdatableFields = Partial<Pick<ReturnRow,
-  'status' | 'seen' | 'conversation_id' | 'customer_name' | 'country' | 'order_number' | 'order_data' | 'refund_id' | 'refund_amount' | 'refunded_at' | 'refunding_since'>>
+  'status' | 'seen' | 'conversation_id' | 'customer_name' | 'country' | 'order_number' | 'order_data' | 'refund_id' | 'refund_amount' | 'refunded_at' | 'refunding_since' | 'pushed' | 'bumped'>>
 
 export function updateReturn(id: number, fields: UpdatableFields): void {
   const entries = Object.entries(fields).filter(([, v]) => v !== undefined)

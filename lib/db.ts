@@ -419,6 +419,9 @@ function initSchema(db: Database.Database) {
   // One item per order and kind of fulfilment error (schema and rules in lib/order-error.ts)
   db.exec(ORDER_ERRORS_SCHEMA)
   db.exec(RETURNS_SCHEMA)
+  // Whether a return's push and its conversation's bump were done (a stopped run is finished later)
+  try { db.exec(`ALTER TABLE returns ADD COLUMN pushed INTEGER NOT NULL DEFAULT 0`) } catch {}
+  try { db.exec(`ALTER TABLE returns ADD COLUMN bumped INTEGER NOT NULL DEFAULT 0`) } catch {}
 
   // To-do's that come out of a conversation (e.g. "send the customer a replacement rope")
   db.exec(`

@@ -4,7 +4,7 @@ import Database from 'better-sqlite3'
 import {
   firestoreValue, parseReturnItem, RETURNS_SCHEMA, recordReturnLineIn, planRefund, refundTotal, refundRequest,
   refundErrorMessage, returnTitle, returnPromptContext, claimRefundIn, finishRefundIn,
-  refundUncertain, overOpen, refundedByLine, refundConflicts, linkFollowUp,
+  refundUncertain, overOpen, refundedByLine, refundConflicts, returnFollowUp,
 } from '../lib/returns.ts'
 import { ORDER_ERRORS_SCHEMA, absorbHiddenOrderErrorConversation } from '../lib/order-error.ts'
 import type { WcOrder } from '../lib/woocommerce.ts'
@@ -190,14 +190,18 @@ test('a line refunded earlier (in WordPress, or by a refund whose answer never c
   assert.deepEqual(refundConflicts(plan, { lineIds: [11], shipping: false }, new Map()), [])
 })
 
-test('after a new return: bump and push only for a recent return that is new or just got its conversation', () => {
-  assert.deepEqual(linkFollowUp({ created: true, wasLinked: false, nowLinked: true, recent: true }), { bump: true, push: true })
-  // The first try to fetch the order failed: linking later still brings the conversation back
-  assert.deepEqual(linkFollowUp({ created: false, wasLinked: false, nowLinked: true, recent: true }), { bump: true, push: true })
-  assert.deepEqual(linkFollowUp({ created: false, wasLinked: true, nowLinked: true, recent: true }), { bump: false, push: false })
+test('a recent return pushes once and brings a conversation with messages back once, until both are done', () => {
+  const base = { recent: true, pushed: false, bumped: false, linked: true, hasMessages: true }
+  assert.deepEqual(returnFollowUp(base), { bump: true, push: true })
+  // A run that stopped after linking (restart, error) leaves them undone: the next run does them
+  assert.deepEqual(returnFollowUp({ ...base, pushed: true }), { bump: true, push: false })
+  assert.deepEqual(returnFollowUp({ ...base, bumped: true }), { bump: false, push: true })
+  assert.deepEqual(returnFollowUp({ ...base, pushed: true, bumped: true }), { bump: false, push: false })
+  // Not linked yet, or only to a hidden conversation without messages: a push, the list row shows it
+  assert.deepEqual(returnFollowUp({ ...base, linked: false, hasMessages: false }), { bump: false, push: true })
+  assert.deepEqual(returnFollowUp({ ...base, hasMessages: false }), { bump: false, push: true })
   // Old returns (the first run's backlog) never bump old conversations to the top or push
-  assert.deepEqual(linkFollowUp({ created: true, wasLinked: false, nowLinked: true, recent: false }), { bump: false, push: false })
-  assert.deepEqual(linkFollowUp({ created: true, wasLinked: false, nowLinked: false, recent: true }), { bump: false, push: true })
+  assert.deepEqual(returnFollowUp({ ...base, recent: false }), { bump: false, push: false })
 })
 
 test('the refund request pays back through the provider, without restocking, shipping as a line', () => {

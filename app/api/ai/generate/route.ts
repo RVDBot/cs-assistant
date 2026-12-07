@@ -106,7 +106,7 @@ export async function POST(req: NextRequest) {
     // on the conversation was copied from the order, so comparing it would say nothing).
     // Links in the team member's instructions (a tracking link): read like the improve box does
     const [customerOrders, fetchedPages] = await Promise.all([
-      gatherCustomerOrders(conv.id, channel === 'email' ? conv.customer_email : null).catch(() => undefined),
+      gatherCustomerOrders(conv.id, channel === 'email' ? conv.customer_email : null),
       typeof pre_context === 'string' ? fetchLinkedPages(pre_context).catch(() => []) : Promise.resolve([]),
     ])
     const result = await generateAnswer({

@@ -67,6 +67,11 @@ function liveLine(status: ParcelStatus | null): string {
   return parts.join('; ')
 }
 
+/** colisprive.com for https://www.colisprive.com/…: who the carrier is when the order has no name for it */
+function linkSite(link: string): string {
+  try { return new URL(link).hostname.replace(/^www\./, '') } catch { return '' }
+}
+
 const sameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /**
@@ -105,7 +110,7 @@ export function ordersPromptContext(
     }
     for (const t of o.tracking) {
       const shipped = shippedDate(t.date_shipped)
-      const parts = [`${t.tracking_provider || 'Carrier'} ${t.tracking_number}`]
+      const parts = [`${t.tracking_provider || linkSite(t.tracking_link) || 'Carrier'} ${t.tracking_number}`]
       if (shipped) parts.push(`shipped ${shipped}`)
       if (t.tracking_link) parts.push(`link ${t.tracking_link}`)
       lines.push(`  Parcel: ${parts.join(', ')}`)

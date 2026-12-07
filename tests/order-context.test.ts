@@ -107,3 +107,8 @@ test('a tracking page that could not be read gives an unknown status', () => {
   const text = ordersPromptContext([order('COM1', '2026-12-02T10:00:00', { tracking })], {}, null, { CP123: null })
   assert.match(text, /Live status: unknown \(the tracking page could not be read\)/)
 })
+
+test('without a carrier name the site of the tracking link names the carrier', () => {
+  const tracking = [{ tracking_provider: '', tracking_number: 'Q75', tracking_link: 'https://www.colisprive.com/moncolis/pages/detailColis.aspx?numColis=Q75', date_shipped: '' }]
+  assert.match(ordersPromptContext([order('COM1', '2026-12-02T10:00:00', { tracking })], {}, null), /Parcel: colisprive\.com Q75/)
+})

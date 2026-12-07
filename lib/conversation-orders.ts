@@ -29,8 +29,20 @@ function linkedOrders(conversationId: number): PromptOrder[] {
   })
 }
 
-/** The orders section for the AI's prompt. */
-export async function gatherCustomerOrders(conversationId: number, customerEmail: string | null): Promise<string> {
+/**
+ * The orders section for the AI's prompt; undefined when gathering failed (logged). What the AI got
+ * goes into the logs with every draft, so a draft that missed an order can be explained.
+ */
+export async function gatherCustomerOrders(conversationId: number, customerEmail: string | null): Promise<string | undefined> {
+  try {
+    return await gather(conversationId, customerEmail)
+  } catch (e) {
+    log('error', 'ai', 'Bestellingen voor het AI-concept ophalen mislukt', { error: e instanceof Error ? e.message : String(e) }, conversationId)
+    return undefined
+  }
+}
+
+async function gather(conversationId: number, customerEmail: string | null): Promise<string> {
   // Nothing linked yet: look the orders up. Already linked: fetch what changed (a tracking code added later)
   const hasLinked = linkedOrders(conversationId).length > 0
   const url = `http://localhost/api/orders?conversation_id=${conversationId}${hasLinked ? '&refresh=1' : ''}`
@@ -64,5 +76,14 @@ export async function gatherCustomerOrders(conversationId: number, customerEmail
   })
   if (parcels.length && !results) log('warn', 'systeem', 'Pakketstatus ophalen duurde te lang', { parcels: parcels.length }, conversationId)
 
+  log('info', 'ai', orders.length
+    ? `AI-concept kreeg ${orders.length} bestelling(en) mee: ${orders.map(o => o.number).join(', ')}`
+    : 'AI-concept: geen bestelling gevonden bij deze klant', {
+    parcels: parcels.map(p => ({
+      code: p.number,
+      read: p.direct ? (statuses[p.number] ? 'status van vervoerder' : 'status onbekend') : (pages[p.number] ? 'volgpagina gelezen' : 'volgpagina niet leesbaar'),
+    })),
+    linkedBefore: hasLinked,
+  }, conversationId)
   return ordersPromptContext(orders, statuses, customerEmail, pages)
 }

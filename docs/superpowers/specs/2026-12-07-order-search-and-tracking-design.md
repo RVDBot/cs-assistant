@@ -28,12 +28,22 @@ Date: 2026-12-07. Approved by the owner in conversation ("ja").
      linked, otherwise the incremental refresh, so tracking codes added later come in);
    - recent orders (newest first, at most 5, from the last 120 days) go into the prompt: number, date, status,
      products, shipping address, the e-mail address in the order, tracking code, carrier, ship date, link;
-   - for parcels from the last 60 days the live status is read from the carrier: PostNL and DHL. Other carriers:
-     link and ship date only;
+   - for parcels from the last 60 days the live status is read from the carrier: PostNL and DHL directly; for
+     other carriers the text of the order's tracking link, when the page shows it without a browser (Colis Privé
+     does, confirmed by the owner). A page built in the browser, landing on the home page or not opening: link and
+     ship date only;
+   - links the team puts in either AI box are read the same way; an unreadable page reaches the AI as "state
+     nothing from it" (a PostNL link once gave only its title, and a draft named a delivery date);
    - no orders found: the prompt says so, so the AI does not pretend it looked something up.
 3. **E-mail check**: the e-mail address in the order is shown next to the address the customer writes from. When
    they differ or the order address looks misspelled, and it matters (no confirmation / tracking mail), the AI tells
    the customer which address is in the order. It never says it changed it.
+
+## Later (2026-12-07)
+
+- Poste Italiane: its page's data address answers without a key; needs one real tracking code to build the reader.
+- PostNord: needs a free key from developer.postnord.com (its page is behind bot protection and a login).
+- Colis Privé becomes Paack in January 2027: check the tracking links after the switch.
 
 ## Non-goals
 

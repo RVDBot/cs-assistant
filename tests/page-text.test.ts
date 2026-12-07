@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { htmlToText, looksEmpty } from '../lib/page-text.ts'
+import { htmlToText, looksEmpty, usableTrackingPage } from '../lib/page-text.ts'
 
 test('scripts, styles and tags are dropped, spaces collapsed', () => {
   const html = '<html><head><style>p{color:red}</style><script>var a = 1</script></head><body><h1>Status</h1>\n<p>Bezorgd   op 5 december</p></body></html>'
@@ -29,4 +29,18 @@ test('a long page that also asks for JavaScript is not empty', () => {
 test('a page with real text does not count as empty', () => {
   const text = 'Uw zending 3SABC123 is bezorgd op 5 december om 14:12. ' + 'Meer informatie over uw zending en de bezorging vindt u hieronder. '.repeat(4)
   assert.equal(looksEmpty(text), false)
+})
+
+const longText = 'Votre colis 12345678901234 a été livré le 5 décembre à 14:12. ' + 'Informations sur la livraison de votre colis. '.repeat(5)
+
+test('a tracking page with text is used', () => {
+  assert.equal(usableTrackingPage(longText, 'https://www.colisprive.com/moncolis/pages/detailColis.aspx?numColis=123', 'https://www.colisprive.com/moncolis/pages/detailColis.aspx?numColis=123'), true)
+})
+
+test('a tracking link that lands on the home page is not used', () => {
+  assert.equal(usableTrackingPage(longText, 'https://www.colisprive.com/moncolis/pages/detailColis.aspx?numColis=123', 'https://colisprive.fr/'), false)
+})
+
+test('an empty tracking page is not used', () => {
+  assert.equal(usableTrackingPage('PostNL Track&Trace', 'https://postnl.nl/tracktrace/?B=3S1', 'https://tracking.postnl.nl/track-and-trace/3S1--'), false)
 })

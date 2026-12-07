@@ -7,7 +7,8 @@ import { log } from '@/lib/logger'
 import { GET as findOrders } from '@/app/api/orders/route'
 import { recentOrders, needsLiveStatus, ordersPromptContext, type PromptOrder } from '@/lib/order-context'
 import { fetchParcelStatus } from '@/lib/tracking'
-import type { ParcelStatus } from '@/lib/tracking-status'
+import { carrierOf, type ParcelStatus } from '@/lib/tracking-status'
+import { readTrackingPage } from '@/lib/linked-pages'
 
 const LINK_WAIT_MS = 15000
 const TRACKING_WAIT_MS = 10000
@@ -37,21 +38,31 @@ export async function gatherCustomerOrders(conversationId: number, customerEmail
 
   const now = new Date()
   const orders = recentOrders(linkedOrders(conversationId), now)
+  // PostNL and DHL are read directly; for other carriers the tracking page itself, when it shows
+  // the status without a browser (Colis Privé does)
   const parcels = orders.filter(o => needsLiveStatus(o, now)).flatMap(o => {
     // The carrier knows the parcel by the address it goes to
     const to = o.shipping.address_1 ? o.shipping : o.billing
-    return o.tracking.map(t => ({
-      number: t.tracking_number,
-      lookup: fetchParcelStatus(
-        { provider: t.tracking_provider, number: t.tracking_number },
-        { postcode: to.postcode || '', country: to.country || 'NL' },
-      ),
-    }))
+    return o.tracking.map(t => {
+      const direct = !!carrierOf(t.tracking_provider, t.tracking_number)
+      return {
+        number: t.tracking_number,
+        direct,
+        lookup: direct
+          ? fetchParcelStatus({ provider: t.tracking_provider, number: t.tracking_number }, { postcode: to.postcode || '', country: to.country || 'NL' })
+          : readTrackingPage(t.tracking_link),
+      }
+    })
   })
-  const results = await within(TRACKING_WAIT_MS, Promise.all(parcels.map(p => p.lookup)))
+  const results = await within(TRACKING_WAIT_MS, Promise.all(parcels.map(p => p.lookup as Promise<ParcelStatus | string | null>)))
   const statuses: Record<string, ParcelStatus | null> = {}
-  parcels.forEach((p, i) => { statuses[p.number] = results ? results[i] : null })
+  const pages: Record<string, string | null> = {}
+  parcels.forEach((p, i) => {
+    const result = results ? results[i] : null
+    if (p.direct) statuses[p.number] = (result as ParcelStatus | null)
+    else pages[p.number] = typeof result === 'string' ? result : null
+  })
   if (parcels.length && !results) log('warn', 'systeem', 'Pakketstatus ophalen duurde te lang', { parcels: parcels.length }, conversationId)
 
-  return ordersPromptContext(orders, statuses, customerEmail)
+  return ordersPromptContext(orders, statuses, customerEmail, pages)
 }

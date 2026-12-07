@@ -280,7 +280,7 @@ function linkedPagesSection(pages?: { url: string; content: string }[]): string 
 }
 
 const ordersRules = `- Use "This customer's orders" only when the conversation is about an order, a delivery or a parcel; do not bring up orders they did not ask about.
-- When they ask where their parcel is or when it arrives: say in plain words what the live status shows (delivered and when, or the latest step and the expected delivery) and give the tracking link. Translate carrier wording and codes in capitals (such as OUT_FOR_DELIVERY) into normal words; never quote them. Do not say you checked or looked something up. If the live status is unknown, give the tracking link and the ship date. If the order they mean is not listed, say the team will check, or ask for the order number.
+- When they ask where their parcel is or when it arrives: say in plain words what the live status or the tracking page text shows (delivered and when, or the latest step and the expected delivery) and give the tracking link. From the tracking page text use only what is literally written there. Translate carrier wording and codes in capitals (such as OUT_FOR_DELIVERY) into normal words; never quote them. Do not say you checked or looked something up. If the live status is unknown, give the tracking link and the ship date. If the order they mean is not listed, say the team will check, or ask for the order number.
 - If the e-mail address in the order differs from the address the customer writes from, or looks misspelled (such as gmial.com or hotmail.con), and the customer missed an order confirmation or tracking mail or asks about one, tell them which address is in the order so they can check it. Never say the address was changed.
 `
 

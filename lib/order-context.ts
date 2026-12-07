@@ -70,13 +70,15 @@ function liveLine(status: ParcelStatus | null): string {
 const sameEmail = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /**
- * `statuses` holds the live status per tracking number: a number that is missing was not checked
- * (an older parcel), null means the carrier gave no usable answer.
+ * `statuses` holds the live status per tracking number from a carrier we read directly (PostNL,
+ * DHL); `pages` the text of the tracking page for other carriers. A number that is missing from
+ * both was not checked (an older parcel); null means nothing usable came back.
  */
 export function ordersPromptContext(
   orders: PromptOrder[],
   statuses: Record<string, ParcelStatus | null>,
   customerEmail: string | null,
+  pages: Record<string, string | null> = {},
 ): string {
   const from = customerEmail?.trim() || ''
   const lines: string[] = []
@@ -107,7 +109,14 @@ export function ordersPromptContext(
       if (shipped) parts.push(`shipped ${shipped}`)
       if (t.tracking_link) parts.push(`link ${t.tracking_link}`)
       lines.push(`  Parcel: ${parts.join(', ')}`)
-      if (t.tracking_number in statuses) lines.push(`    ${liveLine(statuses[t.tracking_number])}`)
+      if (t.tracking_number in statuses) {
+        lines.push(`    ${liveLine(statuses[t.tracking_number])}`)
+      } else if (t.tracking_number in pages) {
+        const page = pages[t.tracking_number]
+        lines.push(page
+          ? `    Tracking page text (read just now): "${page}"`
+          : '    Live status: unknown (the tracking page could not be read)')
+      }
     }
   }
   return lines.join('\n')

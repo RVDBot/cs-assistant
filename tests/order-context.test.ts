@@ -95,3 +95,15 @@ test('the same address in other capitals is not flagged', () => {
   assert.match(text, /E-mail address in the order: jan@gmail\.com/)
   assert.doesNotMatch(text, /differs/)
 })
+
+test('a tracking page that could be read is given as text', () => {
+  const tracking = [{ tracking_provider: 'Colis Privé', tracking_number: 'CP123', tracking_link: 'https://www.colisprive.com/x?numColis=CP123', date_shipped: '' }]
+  const text = ordersPromptContext([order('COM1', '2026-12-02T10:00:00', { tracking })], {}, null, { CP123: 'Votre colis a été livré le 5 décembre' })
+  assert.match(text, /Tracking page text \(read just now\): "Votre colis a été livré le 5 décembre"/)
+})
+
+test('a tracking page that could not be read gives an unknown status', () => {
+  const tracking = [{ tracking_provider: 'Colis Privé', tracking_number: 'CP123', tracking_link: 'https://www.colisprive.com/x?numColis=CP123', date_shipped: '' }]
+  const text = ordersPromptContext([order('COM1', '2026-12-02T10:00:00', { tracking })], {}, null, { CP123: null })
+  assert.match(text, /Live status: unknown \(the tracking page could not be read\)/)
+})

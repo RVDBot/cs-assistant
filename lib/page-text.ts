@@ -15,6 +15,22 @@ export function htmlToText(html: string, max = 6000): string {
     .slice(0, max)
 }
 
+/**
+ * A tracking page worth giving the AI: it has text, and the link did not end on the carrier's
+ * home page (what some carriers do with a parcel they do not know).
+ */
+export function usableTrackingPage(text: string, requestedUrl: string, finalUrl: string): boolean {
+  if (looksEmpty(text)) return false
+  try {
+    const asked = new URL(requestedUrl)
+    const landed = new URL(finalUrl)
+    if (landed.pathname.replace(/\/+$/, '') === '' && asked.pathname.replace(/\/+$/, '') !== '') return false
+  } catch {
+    return false
+  }
+  return true
+}
+
 /** Hardly any text, or a short page asking for JavaScript: nothing on it can be used. */
 export function looksEmpty(text: string): boolean {
   if (text.length < 200) return true

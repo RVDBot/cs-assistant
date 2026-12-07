@@ -3,6 +3,7 @@ import { phoneFromCustomerKey } from '@/lib/meta-format'
 import { getDb } from '@/lib/db'
 import { log } from '@/lib/logger'
 import { absorbHiddenOrderErrorConversation } from '@/lib/order-error'
+import { lookupEmails } from '@/lib/order-lookup'
 import {
   searchByPhone,
   searchByOrderNumber,
@@ -112,14 +113,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ count: result.count })
   }
 
-  const conv = db.prepare('SELECT customer_phone, orders_synced_at FROM conversations WHERE id = ?').get(convId) as
-    { customer_phone: string; orders_synced_at: string | null } | undefined
+  const conv = db.prepare('SELECT customer_phone, customer_email, orders_synced_at FROM conversations WHERE id = ?').get(convId) as
+    { customer_phone: string; customer_email: string | null; orders_synced_at: string | null } | undefined
   if (!conv) return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
 
   const messages = db.prepare('SELECT content FROM messages WHERE conversation_id = ? ORDER BY sent_at ASC').all(convId) as { content: string }[]
   const allText = messages.map(m => m.content).join(' ')
   const detectedOrderNumbers = extractOrderNumbers(allText)
   const detectedEmails = extractEmails(allText)
+  // The conversation's own address too: a conversation that started by mail has the sender's
+  // address there, not in the message text (and usually no phone number to search by)
+  const searchEmails = lookupEmails(conv.customer_email, detectedEmails)
 
   const linked = db.prepare('SELECT wc_order_id, order_number, customer_email, order_data, match_sources FROM customer_orders WHERE conversation_id = ?').all(convId) as DbOrder[]
 
@@ -226,9 +230,9 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 2. Search by detected emails
+    // 2. Search by the conversation's email address and the ones mentioned in it
     if (!foundEmail) {
-      for (const email of detectedEmails) {
+      for (const email of searchEmails) {
         const results = await fetchAllOrdersForEmail(email)
         const filtered = results.filter(o => !dismissedIds.has(o.id))
         if (filtered.length > 0) {
@@ -279,7 +283,7 @@ export async function GET(req: NextRequest) {
         if (detectedOrderNumbers.some(n => order.number.toUpperCase().includes(n) || n.includes(order.number.toUpperCase()))) {
           if (!sources.includes('order_number')) sources.push('order_number')
         }
-        if (detectedEmails.some(e => order.billing.email?.toLowerCase() === e)) {
+        if (searchEmails.some(e => order.billing.email?.toLowerCase() === e)) {
           if (!sources.includes('email')) sources.push('email')
         }
         saveOrderData(db, convId, order, details, sources)

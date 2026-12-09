@@ -2,7 +2,7 @@
 
 import Sheet from './Sheet'
 import { useState, useEffect } from 'react'
-import { X, Loader2, ChevronDown, ExternalLink, Trash2, Search, Package, MapPin, Truck, AlertCircle, RefreshCw, Phone, Mail, Hash, SearchIcon, Printer, FileText, ListTodo } from 'lucide-react'
+import { X, Loader2, ChevronDown, ExternalLink, Trash2, Search, Package, MapPin, Truck, AlertCircle, RefreshCw, Phone, Mail, Hash, SearchIcon, Printer, FileText, ListTodo, Copy, Check } from 'lucide-react'
 
 interface Address {
   first_name: string
@@ -91,6 +91,31 @@ function MatchBadges({ sources }: { sources?: string[] }) {
         )
       })}
     </span>
+  )
+}
+
+/** Small button that copies the order number, e.g. to send it on to the fulfilment partner. */
+function CopyNumber({ number }: { number: string }) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(number)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // clipboard blocked by the browser: nothing to show
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      aria-label={`Bestelnummer ${number} kopiëren`}
+      title={copied ? 'Gekopieerd' : 'Bestelnummer kopiëren'}
+      className="w-9 h-9 md:w-7 md:h-7 shrink-0 flex items-center justify-center rounded-md text-text-tertiary hover:text-text-primary hover:bg-surface-2 transition-colors"
+    >
+      {copied ? <Check className="w-3.5 h-3.5 text-accent" /> : <Copy className="w-3.5 h-3.5" />}
+    </button>
   )
 }
 
@@ -370,7 +395,8 @@ export default function OrdersModal({ conversationId, onClose, onOrderCountChang
 
               {/* Order selector */}
               {orders.length > 1 && (
-                <div className="relative">
+                <div className="flex items-center gap-1">
+                <div className="relative flex-1 min-w-0">
                   <button
                     onClick={() => setShowDropdown(v => !v)}
                     className="w-full flex items-center justify-between bg-surface-2 border border-border rounded-lg px-3 py-2.5 text-sm text-text-primary hover:border-accent transition-colors"
@@ -400,6 +426,8 @@ export default function OrdersModal({ conversationId, onClose, onOrderCountChang
                     </div>
                   )}
                 </div>
+                {selectedOrder && <CopyNumber number={selectedOrder.number} />}
+                </div>
               )}
 
               {/* Single order info */}
@@ -407,6 +435,7 @@ export default function OrdersModal({ conversationId, onClose, onOrderCountChang
                 <div className="flex items-center justify-between">
                   <span className="text-text-primary font-medium flex items-center gap-2">
                     {selectedOrder.number}
+                    <CopyNumber number={selectedOrder.number} />
                     <MatchBadges sources={selectedOrder.matchSources} />
                     {refreshing && <Loader2 className="w-3 h-3 animate-spin text-text-tertiary" />}
                   </span>

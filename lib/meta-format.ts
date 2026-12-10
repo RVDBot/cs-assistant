@@ -223,6 +223,22 @@ export function templateSlug(name: string): string {
   return slug || 'template'
 }
 
+/**
+ * Meta keeps the name of a deleted template for about four weeks: a new template under that name
+ * is refused while the old content "is being deleted".
+ */
+export function isNameBlockedError(message: string): boolean {
+  return /is being deleted/i.test(message)
+}
+
+/** The name itself when free, else the first free numbered one: order_update_2, _3, … */
+export function nextTemplateName(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) return base
+  let i = 2
+  while (taken.has(`${base}_${i}`)) i++
+  return `${base}_${i}`
+}
+
 function placeholders(text: string): string[] {
   return (text.match(/\{\{\d+\}\}/g) || []).sort()
 }

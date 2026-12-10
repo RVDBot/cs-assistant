@@ -191,6 +191,20 @@ test('a translation can be checked with another rule, such as the button rule', 
   assert.deepEqual(result, { text: 'I have a question', problem: null })
 })
 
+test('a template name Meta still holds for a deleted template is recognised', async () => {
+  const { isNameBlockedError } = await import('../lib/meta-format.ts')
+  assert.equal(isNameBlockedError("Meta: Invalid parameter (code 100, subcode 2388025): Message template category is invalid — You can't change the category for this message template while the existing English content is being deleted. Try again in 4 weeks or use MARKETING as the category."), true)
+  assert.equal(isNameBlockedError('Meta: Invalid parameter (code 100, subcode 2388023): Message template language is being deleted — New English content can\'t be added while the existing English content is being deleted. Try again in 4 weeks or create a new message template.'), true)
+  assert.equal(isNameBlockedError('Meta: Invalid parameter (code 100, subcode 2388299): Leading or Trailing Params Not Allowed'), false)
+})
+
+test('the next free template name gets a number', async () => {
+  const { nextTemplateName } = await import('../lib/meta-format.ts')
+  assert.equal(nextTemplateName('order_update', new Set()), 'order_update')
+  assert.equal(nextTemplateName('order_update', new Set(['order_update'])), 'order_update_2')
+  assert.equal(nextTemplateName('order_update', new Set(['order_update', 'order_update_2', 'order_update_3'])), 'order_update_4')
+})
+
 test('the six shop languages are offered', () => {
   assert.deepEqual(TEMPLATE_LANGUAGES.map(l => l.code), ['nl', 'en', 'de', 'fr', 'es', 'it'])
 })

@@ -469,6 +469,8 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE ai_drafts ADD COLUMN score_id INTEGER`) } catch {}
   // A WhatsApp template's quick-reply button text, per language (tapping it reopens the 24-hour window)
   try { db.exec(`ALTER TABLE meta_template_languages ADD COLUMN button TEXT`) } catch {}
+  // Names of templates deleted at Meta: Meta keeps them for weeks, so a new template never reuses one
+  db.exec(`CREATE TABLE IF NOT EXISTS meta_deleted_names (meta_name TEXT PRIMARY KEY, deleted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
 
   // Migrate old single-account settings to email_accounts table
   try {

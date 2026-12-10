@@ -6,7 +6,7 @@ import { TEMPLATE_LANGUAGES, templateVariables, checkTemplateBody, checkPlacehol
 import { DATA_POINTS, checkButtonText, type DataPoint } from '@/lib/template-fields'
 
 interface Variable { key: string; label: string; example: string; source?: DataPoint | null }
-interface LanguageRow { id: number; language: string; body: string; button: string | null; status: string; reason: string | null }
+interface LanguageRow { id: number; language: string; body: string; button: string | null; status: string; reason: string | null; meta_id?: string | null }
 interface Template { id: number; name: string; category: string; source_language: string; variables: Variable[]; languages: LanguageRow[] }
 
 // A language Meta did not accept can be corrected and submitted again
@@ -165,6 +165,18 @@ export default function MetaTemplates() {
     const row = (data.languages as LanguageRow[] | undefined)?.find(l => l.language === fix.language)
     setMessage(row?.status === 'ERROR' ? `${label} opnieuw ingediend, maar Meta gaf weer een fout: ${row.reason}` : `${label} opnieuw ingediend bij Meta.`)
     if (row?.status !== 'ERROR') setFix(null)
+    await load()
+  }
+
+  // No language got through (a name Meta still holds, no connection): all of them again, as stored
+  async function resubmitWhole(t: Template) {
+    setBusy(`resubmit-${t.id}`); setMessage(null); setFix(null)
+    const res = await fetch(`/api/meta-templates/${t.id}/resubmit`, { method: 'POST' }).catch(() => null)
+    const data = await res?.json().catch(() => ({}))
+    setBusy(null)
+    if (!res?.ok) { setMessage(`Opnieuw indienen mislukt: ${data?.error || 'geen verbinding'}`); return }
+    const failed = (data.languages as LanguageRow[]).filter(l => l.status === 'ERROR')
+    setMessage(failed.length ? `Opnieuw ingediend, maar ${failed.length} ta${failed.length === 1 ? 'al' : 'len'} gaf een fout: ${failed[0].reason}` : 'Alle talen opnieuw ingediend bij Meta.')
     await load()
   }
 
@@ -380,6 +392,11 @@ export default function MetaTemplates() {
               )
             })}
           </div>
+          {t.languages.length > 0 && t.languages.every(l => l.status === 'ERROR' && !l.meta_id) && (
+            <button type="button" onClick={() => resubmitWhole(t)} disabled={busy === `resubmit-${t.id}`} className={primary}>
+              {busy === `resubmit-${t.id}` ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />} Alle talen opnieuw indienen
+            </button>
+          )}
           {fix?.templateId === t.id && (() => {
             const label = TEMPLATE_LANGUAGES.find(x => x.code === fix.language)?.label || fix.language.toUpperCase()
             // The template has a button (in the source language, or this language had one): it stays, corrected or not

@@ -1,7 +1,7 @@
 import { getDb } from './db'
 import { log } from './logger'
 import { createMetaTemplate, editMetaTemplate, listMetaTemplates, deleteMetaTemplate } from './meta'
-import { checkLanguageBody, checkPlaceholders, checkTemplateBody, templateSlug, templateVariables, TEMPLATE_LANGUAGES } from './meta-format'
+import { checkLanguageBody, checkPlaceholders, checkTemplateBody, isNameBlockedError, nextTemplateName, templateSlug, templateVariables, TEMPLATE_LANGUAGES } from './meta-format'
 import { checkButtonText, isDataPoint, DATA_POINTS, type DataPoint } from './template-fields'
 
 // WhatsApp templates managed at Meta (tables meta_templates / meta_template_languages).
@@ -78,6 +78,37 @@ export function validateSubmission(input: { name: string; bodies: Record<string,
   return null
 }
 
+/** Names in use by our templates, and names of templates deleted at Meta (Meta keeps those for weeks). */
+function takenNames(): Set<string> {
+  const db = getDb()
+  const rows = db.prepare('SELECT meta_name FROM meta_templates UNION SELECT meta_name FROM meta_deleted_names').all() as { meta_name: string }[]
+  return new Set(rows.map(r => r.meta_name))
+}
+
+type LanguageSubmission = { language: string; category: 'UTILITY' | 'MARKETING'; body: string; examples: string[]; button: string | null }
+
+/**
+ * Creates one language of a template at Meta. When Meta still holds the name for a deleted
+ * template and nothing of this template was accepted under it yet, the template moves to the next
+ * free name (order_update_2) and tries once more.
+ */
+async function createLanguage(templateId: number, submission: LanguageSubmission): Promise<{ id: string; status: string }> {
+  const db = getDb()
+  const template = db.prepare('SELECT name, meta_name FROM meta_templates WHERE id = ?').get(templateId) as { name: string; meta_name: string }
+  try {
+    return await createMetaTemplate({ name: template.meta_name, ...submission })
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e)
+    const accepted = db.prepare('SELECT 1 FROM meta_template_languages WHERE template_id = ? AND meta_id IS NOT NULL').get(templateId)
+    if (!isNameBlockedError(message) || accepted) throw e
+    db.prepare('INSERT OR IGNORE INTO meta_deleted_names (meta_name) VALUES (?)').run(template.meta_name)
+    const fresh = nextTemplateName(templateSlug(template.name), takenNames())
+    db.prepare('UPDATE meta_templates SET meta_name = ? WHERE id = ?').run(fresh, templateId)
+    log('info', 'whatsapp', `Templatenaam ${template.meta_name} houdt Meta nog vast voor een verwijderde template; verder als ${fresh}`)
+    return await createMetaTemplate({ name: fresh, ...submission })
+  }
+}
+
 /** What a variable stands for: a data point (named after it unless given a name) or a free label. */
 function variableMeaning(key: string, v: Partial<TemplateVariable> | undefined): { label: string; source: DataPoint | null } {
   const source = isDataPoint(v?.source) ? v!.source! : null
@@ -100,9 +131,8 @@ export function setTemplateVariables(id: number, input: Partial<TemplateVariable
 /** Stores the template and submits every language to Meta at once; each language gets its status. */
 export async function createAndSubmit(input: { name: string; category: 'UTILITY' | 'MARKETING'; bodies: Record<string, string>; variables: TemplateVariable[]; buttons?: Record<string, string> }): Promise<MetaTemplateRow> {
   const db = getDb()
-  let metaName = templateSlug(input.name)
-  // A name Meta already has (or had) for another template: number it
-  for (let i = 2; db.prepare('SELECT 1 FROM meta_templates WHERE meta_name = ?').get(metaName); i++) metaName = `${templateSlug(input.name)}_${i}`
+  // A name Meta already has, or still holds for a deleted template: numbered
+  const metaName = nextTemplateName(templateSlug(input.name), takenNames())
   const variables = templateVariables(input.bodies.nl).map(key => {
     const v = input.variables.find(x => x.key === key)
     return { key, ...variableMeaning(key, v), example: v?.example?.trim() || '' }
@@ -116,7 +146,7 @@ export async function createAndSubmit(input: { name: string; category: 'UTILITY'
     const rowId = Number(db.prepare('INSERT INTO meta_template_languages (template_id, language, body, button, status) VALUES (?, ?, ?, ?, ?)')
       .run(templateId, language, body.trim(), button, 'PENDING').lastInsertRowid)
     try {
-      const result = await createMetaTemplate({ name: metaName, language, category: input.category, body: body.trim(), examples, button })
+      const result = await createLanguage(templateId, { language, category: input.category, body: body.trim(), examples, button })
       db.prepare('UPDATE meta_template_languages SET meta_id = ?, status = ? WHERE id = ?').run(result.id || null, result.status || 'PENDING', rowId)
     } catch (e) {
       db.prepare("UPDATE meta_template_languages SET status = 'ERROR', reason = ? WHERE id = ?").run(e instanceof Error ? e.message : String(e), rowId)
@@ -168,7 +198,7 @@ export async function resubmitLanguage(templateId: number, language: string, bod
       await editMetaTemplate(row.meta_id, { body: text, examples, button: buttonText })
       db.prepare("UPDATE meta_template_languages SET body = ?, button = ?, status = 'PENDING', reason = NULL WHERE id = ?").run(text, buttonText, row.id)
     } else {
-      const result = await createMetaTemplate({ name: template.meta_name, language, category: template.category === 'MARKETING' ? 'MARKETING' : 'UTILITY', body: text, examples, button: buttonText })
+      const result = await createLanguage(templateId, { language, category: template.category === 'MARKETING' ? 'MARKETING' : 'UTILITY', body: text, examples, button: buttonText })
       db.prepare('UPDATE meta_template_languages SET body = ?, button = ?, meta_id = ?, status = ?, reason = NULL WHERE id = ?').run(text, buttonText, result.id || null, result.status || 'PENDING', row.id)
     }
     log('info', 'whatsapp', `Template "${template.name}" (${language}) opnieuw ingediend bij Meta`)
@@ -177,6 +207,33 @@ export async function resubmitLanguage(templateId: number, language: string, bod
     db.prepare("UPDATE meta_template_languages SET body = ?, button = ?, status = 'ERROR', reason = ? WHERE id = ?").run(text, buttonText, reason, row.id)
     log('error', 'whatsapp', `Template "${template.name}" (${language}) opnieuw indienen mislukt`, { reason })
   }
+  return getTemplate(templateId)!
+}
+
+/** Why the template cannot be submitted again as a whole, or null: only when no language got through. */
+export function validateResubmitAll(template: MetaTemplateRow | null): string | null {
+  if (!template) return 'Template niet gevonden'
+  if (!template.languages.length || template.languages.some(l => l.status !== 'ERROR' || l.meta_id)) return 'Alleen een template waarvan geen enkele taal is ingediend kun je in zijn geheel opnieuw indienen'
+  return null
+}
+
+/** Every language of a template that failed as a whole (wrong name, no connection) submitted again, as stored. */
+export async function resubmitAll(templateId: number): Promise<MetaTemplateRow> {
+  const db = getDb()
+  const template = getTemplate(templateId)!
+  const examples = template.variables.map(v => v.example)
+  const category = template.category === 'MARKETING' ? 'MARKETING' : 'UTILITY'
+  // The source language first: a name Meta refuses is then replaced before the translations go
+  const ordered = [...template.languages].sort((a, b) => Number(b.language === template.source_language) - Number(a.language === template.source_language))
+  for (const row of ordered) {
+    try {
+      const result = await createLanguage(templateId, { language: row.language, category, body: row.body, examples, button: row.button })
+      db.prepare('UPDATE meta_template_languages SET meta_id = ?, status = ?, reason = NULL WHERE id = ?').run(result.id || null, result.status || 'PENDING', row.id)
+    } catch (e) {
+      db.prepare("UPDATE meta_template_languages SET status = 'ERROR', reason = ? WHERE id = ?").run(e instanceof Error ? e.message : String(e), row.id)
+    }
+  }
+  log('info', 'whatsapp', `Template "${template.name}" opnieuw ingediend bij Meta`, { languages: ordered.map(l => l.language) })
   return getTemplate(templateId)!
 }
 
@@ -207,6 +264,10 @@ export async function syncTemplates(): Promise<{ updated: number; imported: numb
 export async function deleteTemplate(id: number): Promise<void> {
   const template = getTemplate(id)
   if (!template) return
-  if (template.languages.some(l => l.meta_id)) await deleteMetaTemplate(template.meta_name)
+  if (template.languages.some(l => l.meta_id)) {
+    await deleteMetaTemplate(template.meta_name)
+    // Meta keeps the name for weeks: a new template must not get it
+    getDb().prepare('INSERT OR IGNORE INTO meta_deleted_names (meta_name) VALUES (?)').run(template.meta_name)
+  }
   getDb().prepare('DELETE FROM meta_templates WHERE id = ?').run(id)
 }

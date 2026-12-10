@@ -525,7 +525,16 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         setSendChannel(data.channel)
         onChannelChange?.(data.channel)
       }
-      if (data.kind === 'ai') {
+      if (data.kind === 'template') {
+        // The template comes back with what was typed in, ready to change and send again
+        const tpl = templates.find(t => t.id === data.templateId) || null
+        if (tpl) {
+          pickedTemplateId.current = tpl.id
+          setSelectedTemplate(tpl)
+          setTemplateVars(data.templateValues || {})
+          setTemplateNotes({})
+        }
+      } else if (data.kind === 'ai') {
         onRestoreAnswer?.({ dutch: data.content, customerLang: data.customerText })
       } else {
         setManualText(data.sendText || '')

@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { isContentSid, sendWhatsAppTemplate } from '@/lib/twilio'
+import { isContentSid } from '@/lib/twilio'
 import { log } from '@/lib/logger'
 import { getProvider } from '@/lib/whatsapp'
 import { getTemplate } from '@/lib/meta-templates'
-import { sendMetaTemplate } from '@/lib/meta'
 import { pickTemplateLanguage, fillTemplate } from '@/lib/meta-format'
+import { holdMessage } from '@/lib/outbound'
+
+// A template is checked now and held 20 seconds, so it can still be taken back; the server sends
+// it after that (a send error then shows at the message)
 
 export async function POST(req: NextRequest) {
   const body = await req.json()
@@ -33,21 +36,12 @@ export async function POST(req: NextRequest) {
     for (const v of template.variables) values[v.key] = (variables?.[v.key] ?? '').toString()
     const body = approved.find(l => l.language === language)!.body
     const previewText = fillTemplate(body, values)
-    let wamid: string
-    try {
-      wamid = await sendMetaTemplate(conv.customer_phone, template.meta_name, language, template.variables.map(v => values[v.key]))
-      log('info', 'whatsapp', `Template "${template.name}" verstuurd (${language})`, { sid: wamid, fallback: language !== conv.detected_language || undefined }, conversation_id)
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e)
-      log('error', 'whatsapp', `Template "${template.name}" versturen mislukt`, { error: message, language }, conversation_id)
-      return NextResponse.json({ error: 'Template versturen mislukt: ' + message }, { status: 500 })
-    }
-    const result = db.prepare(`
-      INSERT INTO messages (conversation_id, direction, content, content_customer_lang, language, twilio_sid, status, channel, template_id)
-      VALUES (?, 'outbound', ?, ?, ?, ?, 'sent', 'whatsapp', ?)
-    `).run(conversation_id, previewText, previewText, language, wamid, template.id)
-    db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP, last_message = ? WHERE id = ?').run(previewText.slice(0, 100), conversation_id)
-    return NextResponse.json({ id: result.lastInsertRowid, twilio_sid: wamid, variant_language: language, is_fallback: language !== conv.detected_language })
+    const id = holdMessage({
+      conversationId: conversation_id, kind: 'template', channel: 'whatsapp',
+      content: previewText, customerText: previewText, sendText: previewText, language, media: [],
+      template: { id: template.id, call: { provider: 'meta', name: template.name, values, metaName: template.meta_name, language, params: template.variables.map(v => values[v.key]) } },
+    })
+    return NextResponse.json({ id, held: true, variant_language: language, is_fallback: language !== conv.detected_language })
   }
 
   const template = db.prepare('SELECT * FROM wa_templates WHERE id = ?').get(template_id) as {
@@ -99,47 +93,10 @@ export async function POST(req: NextRequest) {
     previewText = previewText.replace(`{{${key}}}`, value)
   }
 
-  let twilioSid: string | null = null
-  try {
-    twilioSid = await sendWhatsAppTemplate(conv.customer_phone, contentSid, contentVariables)
-    log('info', 'twilio', `Template "${template.name}" verstuurd (${variant.language})`, {
-      sid: twilioSid,
-      to: conv.customer_phone,
-      content_sid: contentSid,
-      fallback: isFallback || undefined,
-    }, conversation_id)
-  } catch (e) {
-    // Twilio RestException carries code/status/moreInfo/details next to message;
-    // zonder die velden is een fout als "Invalid Parameter" niet te herleiden.
-    const err = e as { message?: string; code?: number; status?: number; moreInfo?: string; details?: unknown }
-    const message = e instanceof Error ? e.message : String(e)
-    log('error', 'twilio', `Template "${template.name}" versturen mislukt`, {
-      error: message,
-      twilio_code: err?.code,
-      twilio_status: err?.status,
-      more_info: err?.moreInfo,
-      details: err?.details,
-      language: variant.language,
-      content_sid: contentSid,
-      content_variables: contentVariables,
-      to: conv.customer_phone,
-    }, conversation_id)
-    const detail = err?.code ? `${message} (Twilio ${err.code})` : message
-    return NextResponse.json({ error: 'Template versturen mislukt: ' + detail }, { status: 500 })
-  }
-
-  const result = db.prepare(`
-    INSERT INTO messages (conversation_id, direction, content, content_customer_lang, language, twilio_sid, status, channel, template_id)
-    VALUES (?, 'outbound', ?, ?, ?, ?, 'sent', 'whatsapp', ?)
-  `).run(conversation_id, previewText, previewText, variant.language, twilioSid, template_id)
-
-  db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP, last_message = ? WHERE id = ?')
-    .run(previewText.slice(0, 100), conversation_id)
-
-  return NextResponse.json({
-    id: result.lastInsertRowid,
-    twilio_sid: twilioSid,
-    variant_language: variant.language,
-    is_fallback: isFallback,
+  const id = holdMessage({
+    conversationId: conversation_id, kind: 'template', channel: 'whatsapp',
+    content: previewText, customerText: previewText, sendText: previewText, language: variant.language, media: [],
+    template: { id: Number(template_id), call: { provider: 'twilio', name: template.name, values: contentVariables, contentSid, contentVariables, language: variant.language } },
   })
+  return NextResponse.json({ id, held: true, variant_language: variant.language, is_fallback: isFallback })
 }

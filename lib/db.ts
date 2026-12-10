@@ -240,6 +240,8 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE messages ADD COLUMN send_after TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN send_text TEXT`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN send_kind TEXT`) } catch {}
+  // For a held template: which template call goes out, and the values typed in (JSON)
+  try { db.exec(`ALTER TABLE messages ADD COLUMN send_template TEXT`) } catch {}
   try { db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_held ON messages(send_after) WHERE status = 'held'`) } catch {}
 
   // Backfill last_inbound_at from existing inbound messages

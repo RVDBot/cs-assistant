@@ -6,6 +6,8 @@ import { getDb } from '@/lib/db'
 import { sendWhatsAppText, providerName, providerLogCategory } from '@/lib/whatsapp'
 import { errorCodeFrom } from '@/lib/message-status'
 import { sendEmail } from '@/lib/email'
+import { sendMetaTemplate } from '@/lib/meta'
+import { sendWhatsAppTemplate } from '@/lib/twilio'
 import { log } from '@/lib/logger'
 import { emailAttachments } from '@/lib/media'
 import { takeDraft, settleDraftScore, learnFromInteraction, lastInboundDutch } from '@/lib/learning'
@@ -13,7 +15,13 @@ import { sentOutcome } from '@/lib/confidence'
 import { holdUntil } from '@/lib/send-hold'
 import type { StoredMedia } from '@/lib/file-types'
 
-export type SendKind = 'manual' | 'ai'
+export type SendKind = 'manual' | 'ai' | 'template'
+
+/** The template call a held template message makes, and the values typed in (to restore them). */
+export type TemplateCall = { name: string; values: Record<string, string> } & (
+  | { provider: 'meta'; metaName: string; language: string; params: string[] }
+  | { provider: 'twilio'; contentSid: string; contentVariables: Record<string, string>; language: string }
+)
 
 export interface HeldMessage {
   conversationId: number
@@ -29,6 +37,7 @@ export interface HeldMessage {
   media: StoredMedia[]
   replyTo?: string | null
   email?: { subject: string; inReplyTo: string | null; accountId: number | null }
+  template?: { id: number; call: TemplateCall }
 }
 
 /** Stores the message as held; it goes out after 20 seconds unless taken back. */
@@ -36,14 +45,16 @@ export function holdMessage(m: HeldMessage, now = new Date()): number {
   const db = getDb()
   const result = db.prepare(`
     INSERT INTO messages (conversation_id, direction, content, content_customer_lang, language, status, channel,
-      email_subject, email_in_reply_to, email_account_id, media_url, reply_to, send_after, send_text, send_kind)
-    VALUES (?, 'outbound', ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      email_subject, email_in_reply_to, email_account_id, media_url, reply_to, send_after, send_text, send_kind,
+      template_id, send_template)
+    VALUES (?, 'outbound', ?, ?, ?, 'held', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     m.conversationId, m.content, m.customerText, m.language, m.channel,
     m.email?.subject ?? null, m.email?.inReplyTo ?? null, m.email?.accountId ?? null,
     m.media.length ? JSON.stringify(m.media) : null,
     m.channel === 'whatsapp' ? m.replyTo || null : null,
     holdUntil(now), m.sendText, m.kind,
+    m.template?.id ?? null, m.template ? JSON.stringify(m.template.call) : null,
   )
   db.prepare('UPDATE conversations SET updated_at = CURRENT_TIMESTAMP, last_message = ? WHERE id = ?')
     .run(m.customerText.slice(0, 100), m.conversationId)
@@ -63,6 +74,17 @@ interface MessageRow {
   reply_to: string | null
   send_text: string | null
   send_kind: string | null
+  template_id: number | null
+  send_template: string | null
+}
+
+function templateCallOf(row: { send_template: string | null }): TemplateCall | null {
+  if (!row.send_template) return null
+  try { return JSON.parse(row.send_template) as TemplateCall } catch { return null }
+}
+
+function kindOf(row: { send_kind: string | null }): SendKind {
+  return row.send_kind === 'ai' || row.send_kind === 'template' ? row.send_kind : 'manual'
 }
 
 function mediaOf(row: { media_url: string | null }): StoredMedia[] {
@@ -77,6 +99,8 @@ function mediaOf(row: { media_url: string | null }): StoredMedia[] {
 export function takeBack(id: number): {
   conversationId: number; kind: SendKind; channel: string; content: string; customerText: string
   sendText: string; media: StoredMedia[]; replyTo: string | null
+  /** A template: which one, and the values that were typed in */
+  templateId: number | null; templateValues: Record<string, string> | null
 } | null {
   const db = getDb()
   return db.transaction(() => {
@@ -94,13 +118,15 @@ export function takeBack(id: number): {
     log('info', 'bericht', 'Bericht ingetrokken voor het verstuurd werd', { channel: row.channel }, row.conversation_id)
     return {
       conversationId: row.conversation_id,
-      kind: row.send_kind === 'ai' ? 'ai' as const : 'manual' as const,
+      kind: kindOf(row),
       channel: row.channel,
       content: row.content,
       customerText: row.content_customer_lang || row.content,
       sendText: row.send_text ?? '',
       media: mediaOf(row),
       replyTo: row.reply_to,
+      templateId: row.template_id,
+      templateValues: templateCallOf(row)?.values ?? null,
     }
   })()
 }
@@ -113,6 +139,7 @@ export async function deliverHeld(id: number): Promise<void> {
   const row = db.prepare('SELECT * FROM messages WHERE id = ?').get(id) as MessageRow
   const conv = db.prepare('SELECT customer_phone, customer_email FROM conversations WHERE id = ?').get(row.conversation_id) as
     { customer_phone: string | null; customer_email: string | null } | undefined
+  if (kindOf(row) === 'template') return deliverTemplate(row, conv?.customer_phone ?? null)
   const media = mediaOf(row)
   const text = row.send_text ?? row.content_customer_lang ?? row.content
   const ai = row.send_kind === 'ai'
@@ -153,6 +180,31 @@ export async function deliverHeld(id: number): Promise<void> {
   `).run(sent ? 'sent' : errorCode ? 'failed' : 'demo', sent ? null : errorCode, sid, emailMessageId, accountId, id)
 
   learnFromSent(row.conversation_id, ai, row.content)
+}
+
+async function deliverTemplate(row: MessageRow, phone: string | null) {
+  const call = templateCallOf(row)
+  let sid: string | null = null
+  let errorCode: string | null = null
+  if (call && phone) {
+    try {
+      sid = call.provider === 'meta'
+        ? await sendMetaTemplate(phone, call.metaName, call.language, call.params)
+        : await sendWhatsAppTemplate(phone, call.contentSid, call.contentVariables)
+      log('info', call.provider === 'meta' ? 'whatsapp' : 'twilio', `Template "${call.name}" verstuurd (${call.language})`, { sid, to: phone }, row.conversation_id)
+    } catch (e) {
+      // Twilio's error carries its code next to the message; Meta's is in the message
+      const err = e as { code?: number; status?: number; moreInfo?: string; details?: unknown }
+      const message = e instanceof Error ? e.message : String(e)
+      errorCode = errorCodeFrom(message) ?? (err?.code ? String(err.code) : null)
+      log('error', call.provider === 'meta' ? 'whatsapp' : 'twilio', `Template "${call.name}" versturen mislukt`, {
+        error: message, language: call.language, to: phone,
+        ...(call.provider === 'twilio' ? { twilio_code: err?.code, twilio_status: err?.status, more_info: err?.moreInfo, details: err?.details, content_sid: call.contentSid } : {}),
+      }, row.conversation_id)
+    }
+  }
+  getDb().prepare('UPDATE messages SET status = ?, status_error = ?, twilio_sid = ? WHERE id = ?')
+    .run(sid ? 'sent' : errorCode ? 'failed' : 'demo', sid ? null : errorCode, sid, row.id)
 }
 
 // What the team did with the AI draft, for the confidence overview and the knowledge base. Only

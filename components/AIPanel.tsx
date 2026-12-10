@@ -130,7 +130,7 @@ export default function AIPanel({ conversation, attachedMedia = [], onMessageSen
       const res = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversation_id: forConvId, pre_context: state.preContext, attachments: attachedMedia.map(m => m.name) }),
+        body: JSON.stringify({ conversation_id: forConvId, pre_context: state.preContext, attachments: attachedMedia.map(m => m.name), attached_media: attachedMedia }),
       })
       const data = await res.json()
       // Discard if user switched to a different conversation while this was in flight

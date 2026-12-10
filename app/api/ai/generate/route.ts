@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { generateAnswer, type ImageAttachment } from '@/lib/claude'
+import { generateAnswer, type ImageAttachment, type PdfDocument } from '@/lib/claude'
 import { readMediaFile } from '@/lib/media'
-import { parseDbTime } from '@/lib/conversation-context'
+import { parseDbTime, pdfsToRead } from '@/lib/conversation-context'
+import { validStoredMedia } from '@/lib/file-types'
 import { log } from '@/lib/logger'
 import { recordDraft } from '@/lib/learning'
 import { activeOrderErrorForConversation } from '@/lib/order-errors'
@@ -14,9 +15,11 @@ import { gatherCustomerOrders } from '@/lib/conversation-orders'
 import { fetchLinkedPages } from '@/lib/linked-pages'
 
 const SUPPORTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
+// A pdf the AI reads itself; a bigger one only goes along by name
+const MAX_PDF_BYTES = 10 * 1024 * 1024
 
 export async function POST(req: NextRequest) {
-  const { conversation_id, pre_context, attachments } = await req.json()
+  const { conversation_id, pre_context, attachments, attached_media } = await req.json()
 
   if (!conversation_id) {
     return NextResponse.json({ error: 'Missing conversation_id' }, { status: 400 })
@@ -98,8 +101,16 @@ export async function POST(req: NextRequest) {
 
   // Without a customer message (the AI writes first about an order problem) it is an email
   const channel = !lastInbound || lastInbound.channel === 'email' ? 'email' : 'whatsapp'
-  // Files the team attached in the reply box (the invoice): the answer says they are attached
-  const attached: string[] = Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : []
+  // Files the team attached in the reply box (the invoice, a return label): the answer says they
+  // are attached, and the AI reads the pdfs itself so it knows what they say
+  const media = validStoredMedia(attached_media) || []
+  const attached: string[] = media.length
+    ? media.map(m => m.name || m.id)
+    : Array.isArray(attachments) ? attachments.filter((n: unknown): n is string => typeof n === 'string') : []
+  const documents: PdfDocument[] = pdfsToRead(media).flatMap(m => {
+    const file = readMediaFile(m.id)
+    return file && file.length <= MAX_PDF_BYTES ? [{ name: m.name || m.id, data: file.toString('base64') }] : []
+  })
   try {
     // The customer's orders, where each recent parcel is now, and the e-mail address in the order.
     // Only a mail conversation has an address the customer writes from (on WhatsApp the address
@@ -125,6 +136,7 @@ export async function POST(req: NextRequest) {
         firstSeen: problemSince,
       }) : undefined,
       attachments: attached,
+      documents,
       customerOrders,
       fetchedPages,
     })

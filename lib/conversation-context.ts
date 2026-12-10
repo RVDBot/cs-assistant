@@ -74,11 +74,20 @@ export function shouldGreet(messages: TimedMessage[], now: Date, channel: 'whats
  * Prompt rule for files the team sends along with the AI answer (the invoice pdf), so the
  * answer mentions them instead of promising to send them later. Empty without files.
  */
-export function attachmentsRule(names: string[]): string {
+export function attachmentsRule(names: string[], pdfsIncluded = 0): string {
   const clean = names
     .slice(0, 5)
     .map(n => n.replace(/[\r\n"]+/g, ' ').trim().slice(0, 100))
     .filter(Boolean)
   if (!clean.length) return ''
-  return `- The team sends ${clean.length === 1 ? 'this file' : 'these files'} along with your answer, attached to the same message: ${clean.map(n => `"${n}"`).join(', ')}. Mention briefly and naturally that it is attached (e.g. "the invoice is attached"). Never say you cannot send files and never promise to send it later.\n`
+  // The pdf itself is in the message: what it says (a return label, an invoice) shapes the answer
+  const read = pdfsIncluded
+    ? ` ${pdfsIncluded === 1 ? 'The pdf is' : 'The pdfs are'} included above: read ${pdfsIncluded === 1 ? 'it' : 'them'} and use what ${pdfsIncluded === 1 ? 'it says' : 'they say'} (for a return label, say briefly how to use it).`
+    : ''
+  return `- The team sends ${clean.length === 1 ? 'this file' : 'these files'} along with your answer, attached to the same message: ${clean.map(n => `"${n}"`).join(', ')}. Mention briefly and naturally that it is attached (e.g. "the invoice is attached").${read} Never say you cannot send files and never promise to send it later.\n`
+}
+
+/** The attached files the AI reads itself: the pdfs, at most three. */
+export function pdfsToRead<T extends { contentType: string }>(media: T[]): T[] {
+  return media.filter(m => m.contentType === 'application/pdf').slice(0, 3)
 }

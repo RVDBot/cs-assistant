@@ -233,6 +233,12 @@ export interface ImageAttachment {
   mediaType: 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp'
 }
 
+/** A pdf the team attached to the reply (base64), for the AI to read. */
+export interface PdfDocument {
+  name: string
+  data: string
+}
+
 const GREETING_BY_DAYPART: Record<DayPart, string> = {
   nacht: 'Hallo',
   ochtend: 'Goedemorgen',
@@ -312,6 +318,7 @@ export async function generateAnswer(params: {
   images?: ImageAttachment[]
   /** File names the team sends along with this answer (e.g. the invoice pdf) */
   attachments?: string[]
+  documents?: PdfDocument[]
   /** An order problem reported by the fulfilment centre (lib/order-error.ts orderErrorPromptContext) */
   orderContext?: string
   /** With an order problem: 'first' = nothing said about it yet, 'reminder' = we wrote and they have not answered */
@@ -346,12 +353,17 @@ ${params.orderContext ? `\n## Order problem or return\n${params.orderContext}\n`
       ? 'We already wrote to the customer about what is under "Order problem or return" and they have not answered yet. Write a short, friendly reminder that refers to our earlier message and asks again for what we need. Never mention stock numbers.'
       : "Reply to the customer's most recent message(s); earlier messages are context."}
 - ${greetingRule}
-${params.customerOrders ? ordersRules : ''}${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [])}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}${linkedPagesSection(params.fetchedPages)}`
+${params.customerOrders ? ordersRules : ''}${params.images?.length ? `- The customer sent ${params.images.length} image(s), attached above. Look at them and use what you see. Never say you cannot view images.\n` : ''}${attachmentsRule(params.attachments || [], params.documents?.length || 0)}${pre ? `- Instructions from the team member, follow these strictly:\n${pre}\n` : ''}${linkedPagesSection(params.fetchedPages)}`
 
   const userContent: Anthropic.ContentBlockParam[] = [
     ...(params.images || []).map((img): Anthropic.ImageBlockParam => ({
       type: 'image',
       source: { type: 'base64', media_type: img.mediaType, data: img.data },
+    })),
+    ...(params.documents || []).map((doc): Anthropic.DocumentBlockParam => ({
+      type: 'document',
+      source: { type: 'base64', media_type: 'application/pdf', data: doc.data },
+      title: doc.name,
     })),
     { type: 'text', text },
   ]

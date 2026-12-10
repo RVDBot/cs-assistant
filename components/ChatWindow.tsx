@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
-import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Image as ImageIcon, Sparkles, MoreVertical, ListPlus, Clock, Smile, Reply } from 'lucide-react'
+import { Send, Languages, ChevronDown, User, Check, CheckCheck, Loader2, ArrowLeft, BookOpen, FileText, Settings as SettingsIcon, Package, Mail, MessageSquare, Merge, Paperclip, Archive, FileStack, AlertTriangle, Download, X, Sparkles, MoreVertical, ListPlus, Clock, Smile, Reply } from 'lucide-react'
 import { statusInfo, statusErrorText } from '@/lib/message-status'
 import { parseDbDate } from '@/lib/utils'
 import OrdersModal from '@/components/OrdersModal'
@@ -12,7 +12,7 @@ import PhotoAlbum from '@/components/PhotoAlbum'
 import Lightbox, { type LightboxItem } from '@/components/Lightbox'
 import { safeServeType, UPLOAD_TYPES, UPLOAD_ACCEPT } from '@/lib/file-types'
 import dynamic from 'next/dynamic'
-import { albumRoles, imageItems, isPhotoLabel } from '@/lib/album'
+import { albumRoles, imageItems, isPhotoLabel, isFileLabel } from '@/lib/album'
 import EmailFrame from '@/components/EmailFrame'
 import ReturnCard, { type ReturnItem } from '@/components/ReturnCard'
 import { formatTime, getLanguageName, formatPhone, formatContactName, formatFileSize } from '@/lib/utils'
@@ -68,6 +68,25 @@ interface Template {
   /** source: a data point filled in from the customer's newest order (Meta templates) */
   variables: { key: string; label: string; source?: string | null }[]
   variants: { language: string; content_sid: string; preview: string | null; button?: string | null }[]
+}
+
+/** A sent or received file (a pdf, say) in a bubble: icon, name and kind, opens on click. */
+function FileCard({ href, name, contentType, outbound, onOpen }: {
+  href: string; name: string; contentType: string; outbound: boolean; onOpen?: (e: React.MouseEvent) => void
+}) {
+  const kind = contentType === 'application/pdf' ? 'PDF' : (name.includes('.') ? name.split('.').pop()!.toUpperCase().slice(0, 5) : 'Bestand')
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer" onClick={onOpen} title={`${name} openen`}
+      className={`flex items-center gap-3 rounded-lg p-2 pr-3 min-w-[220px] max-w-full no-underline transition-colors ${outbound ? 'bg-white/15 hover:bg-white/25' : 'bg-surface-2 hover:bg-border'}`}>
+      <span className={`w-10 h-10 shrink-0 rounded-md flex items-center justify-center ${outbound ? 'bg-white/20 text-white' : 'bg-danger-subtle text-danger'}`}>
+        <FileText className="w-5 h-5" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className={`block text-sm font-medium truncate ${outbound ? 'text-white' : 'text-text-primary'}`}>{name}</span>
+        <span className={`block text-[11px] ${outbound ? 'text-white/70' : 'text-text-tertiary'}`}>{kind} · Openen</span>
+      </span>
+    </a>
+  )
 }
 
 function EmailCc({ cc }: { cc: Array<{ address: string; name: string }> }) {
@@ -159,14 +178,17 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     e.preventDefault()
     setPdfView({ src, filename })
   }
-  const [attachedFiles, setAttachedFiles] = useState<File[]>([])
+  // Files being uploaded: a dropped or picked file is stored right away, so the AI panel sees it
+  // (and reads a pdf) and sends it with its answer, just like the reply box
+  const [uploads, setUploads] = useState<{ key: string; name: string }[]>([])
+  const currentConvId = useRef(conversationId)
+  currentConvId.current = conversationId
   // Files that cannot be sent (a Word file, an iPhone HEIC photo): said, not silently dropped
   const [attachNote, setAttachNote] = useState<string | null>(null)
   // Attachments already stored on the server (the invoice pdf), sent along as media
   const setAttachedMedia = (update: StoredMedia[] | ((prev: StoredMedia[]) => StoredMedia[])) =>
     onAttachedMediaChange?.(typeof update === 'function' ? update : () => update)
   const [dragging, setDragging] = useState(false)
-  const [uploading, setUploading] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const prevMessagesLength = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -402,10 +424,32 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     const all = Array.from(files)
     const allowed = all.filter(f => UPLOAD_TYPES.has(f.type))
     const refused = all.filter(f => !UPLOAD_TYPES.has(f.type))
-    if (allowed.length) setAttachedFiles(prev => [...prev, ...allowed])
     setAttachNote(refused.length
       ? `${refused.map(f => f.name || 'Bestand').join(', ')} kan niet mee: alleen foto's (jpg, png, gif, webp), video's (mp4) en pdf's.`
       : null)
+    for (const file of allowed) uploadFile(file)
+  }
+
+  /** Stores one file on the server and adds it to this conversation's attachments. */
+  async function uploadFile(file: File) {
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const name = file.name || 'Bestand'
+    const forConv = currentConvId.current
+    setUploads(prev => [...prev, { key, name }])
+    try {
+      const form = new FormData()
+      form.append('file', file)
+      const res = await fetch('/api/media/upload', { method: 'POST', body: form })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.id) throw new Error(data?.error || 'uploaden mislukt')
+      // Another conversation opened meanwhile: the file is not for that one
+      if (currentConvId.current !== forConv) return
+      setAttachedMedia(prev => [...prev, { id: data.id, contentType: data.contentType, name: data.name || name }])
+    } catch (e) {
+      if (currentConvId.current === forConv) setAttachNote(`${name}: ${e instanceof Error ? e.message : 'uploaden mislukt'}`)
+    } finally {
+      setUploads(prev => prev.filter(u => u.key !== key))
+    }
   }
 
   /** "Factuur toevoegen" in the order details: pdf + line in the reply box, via the customer's channel */
@@ -440,25 +484,11 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   }
 
   async function sendManual() {
-    if (!conversation || (!manualText.trim() && !attachedFiles.length && !attachedMedia.length) || sending) return
+    if (!conversation || (!manualText.trim() && !attachedMedia.length) || sending || uploads.length) return
     setSending(true)
-    setUploading(attachedFiles.length > 0)
     try {
-      // Upload files first
-      let media: Array<{ id: string; contentType: string; name?: string }> | undefined
-      if (attachedFiles.length > 0) {
-        media = []
-        for (const file of attachedFiles) {
-          const form = new FormData()
-          form.append('file', file)
-          const uploadRes = await fetch('/api/media/upload', { method: 'POST', body: form })
-          if (!uploadRes.ok) throw new Error('Upload mislukt')
-          const uploaded = await uploadRes.json()
-          media.push({ id: uploaded.id, contentType: uploaded.contentType, ...(uploaded.name ? { name: uploaded.name } : {}) })
-        }
-      }
-      setUploading(false)
-      if (attachedMedia.length) media = [...(media || []), ...attachedMedia]
+      // The attachments are already on the server (uploaded when added)
+      const media = attachedMedia
 
       const res = await fetch('/api/messages', {
         method: 'POST',
@@ -473,7 +503,6 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       })
       if (res.ok) {
         setManualText('')
-        setAttachedFiles([])
         setAttachedMedia([])
         setAttachNote(null)
         setReplyTo(null)
@@ -484,7 +513,6 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       console.error(e)
     } finally {
       setSending(false)
-      setUploading(false)
     }
   }
 
@@ -771,8 +799,11 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           const outboundHasDutch = !isInbound && msg.content && msg.content !== outboundText
           // A photo without caption needs no "📷 Afbeelding" under it; without a quote above it
           // the bubble hugs the photo
-          const hideLabel = photos.length > 0 && isPhotoLabel(isInbound ? msg.content : outboundText)
-          const photoOnly = hideLabel && !msg.reply_to
+          const photoLabel = photos.length > 0 && isPhotoLabel(isInbound ? msg.content : outboundText)
+          // A file sent without text: the card says it all, no "📎 name" under it
+          const fileLabel = photos.length === 0 && isFileLabel(isInbound ? msg.content : outboundText, msg.media_url)
+          const hideLabel = photoLabel || fileLabel
+          const photoOnly = photoLabel && !msg.reply_to
 
           return (
             <div key={msg.id} className="fade-in">
@@ -879,7 +910,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                     try {
                       const items = JSON.parse(msg.media_url) as Array<{ id?: string; url?: string; contentType: string; name?: string }>
                       return (
-                        <div className={hideLabel ? '' : 'mb-2 space-y-2'}>
+                        <div className={`${hideLabel ? '' : 'mb-2'} space-y-2`}>
                           {items.map((m, i) => {
                             const src = m.id ? `/api/media/${m.id}?type=${encodeURIComponent(m.contentType)}` : m.url || ''
                             const filename = m.id || `media-${i}`
@@ -911,16 +942,14 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                               return <audio key={i} src={src} controls className="w-full" />
                             }
                             return (
-                              <a
+                              <FileCard
                                 key={i}
                                 href={src}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={safeServeType(m.contentType) === 'application/pdf' ? e => openPdf(e, src, m.name || 'document.pdf') : undefined}
-                                className="text-accent text-sm underline"
-                              >
-                                📎 {m.name || 'Bijlage'}
-                              </a>
+                                name={m.name || 'Bijlage'}
+                                contentType={m.contentType}
+                                outbound={!isInbound}
+                                onOpen={safeServeType(m.contentType) === 'application/pdf' ? e => openPdf(e, src, m.name || 'document.pdf') : undefined}
+                              />
                             )
                           })}
                         </div>
@@ -1164,13 +1193,24 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               </div>
             </div>
           )}
-          {/* Attached file previews */}
-          {(attachedFiles.length > 0 || attachedMedia.length > 0) && (
-            <div className="px-4 pt-3 flex gap-2 flex-wrap">
-              {attachedMedia.map(m => (
+          {/* Attached files: photos as a thumbnail, other files by name; uploading ones with a spinner */}
+          {(uploads.length > 0 || attachedMedia.length > 0) && (
+            <div className="px-4 pt-3 flex gap-2 flex-wrap items-center">
+              {attachedMedia.map(m => m.contentType.startsWith('image/') ? (
+                <div key={m.id} className="relative group">
+                  <img src={`/api/media/${m.id}?type=${encodeURIComponent(m.contentType)}`} alt={m.name || 'Foto'} className="w-16 h-16 object-cover rounded-lg border border-border" />
+                  <button
+                    onClick={() => setAttachedMedia(prev => prev.filter(x => x.id !== m.id))}
+                    aria-label="Bijlage verwijderen"
+                    className="touch-visible absolute -top-2 -right-2 w-7 h-7 md:w-5 md:h-5 bg-danger rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
                 <div key={m.id} className="h-10 flex items-center gap-1.5 pl-3 pr-1 rounded-lg border border-border bg-surface-2 text-xs text-text-primary">
                   <FileText className="w-4 h-4 text-text-tertiary shrink-0" />
-                  <span className="truncate max-w-[180px]">{m.name}</span>
+                  <span className="truncate max-w-[180px]">{m.name || 'Bijlage'}</span>
                   <button
                     onClick={() => setAttachedMedia(prev => prev.filter(x => x.id !== m.id))}
                     aria-label="Bijlage verwijderen"
@@ -1180,34 +1220,10 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   </button>
                 </div>
               ))}
-              {attachedFiles.map((f, i) => f.type === 'application/pdf' ? (
-                <div key={i} className="h-10 flex items-center gap-1.5 pl-3 pr-1 rounded-lg border border-border bg-surface-2 text-xs text-text-primary">
-                  <FileText className="w-4 h-4 text-text-tertiary shrink-0" />
-                  <span className="truncate max-w-[180px]">{f.name}</span>
-                  <button
-                    onClick={() => setAttachedFiles(prev => prev.filter((_, j) => j !== i))}
-                    aria-label="Bijlage verwijderen"
-                    className="w-8 h-8 flex items-center justify-center text-text-tertiary hover:text-danger"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <div key={i} className="relative group">
-                  {f.type.startsWith('image/') ? (
-                    <img src={URL.createObjectURL(f)} alt={f.name} className="w-16 h-16 object-cover rounded-lg border border-border" />
-                  ) : (
-                    <div className="w-16 h-16 rounded-lg border border-border bg-surface-2 flex items-center justify-center">
-                      <ImageIcon className="w-6 h-6 text-text-tertiary" />
-                    </div>
-                  )}
-                  <button
-                    onClick={() => setAttachedFiles(prev => prev.filter((_, j) => j !== i))}
-                    aria-label="Bijlage verwijderen"
-                    className="touch-visible absolute -top-2 -right-2 w-7 h-7 md:w-5 md:h-5 bg-danger rounded-full flex items-center justify-center text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
+              {uploads.map(u => (
+                <div key={u.key} className="h-10 flex items-center gap-1.5 px-3 rounded-lg border border-border bg-surface-2 text-xs text-text-secondary">
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  <span className="truncate max-w-[180px]">{u.name}</span>
                 </div>
               ))}
             </div>
@@ -1286,7 +1302,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             )}
             <button
               onClick={sendManual}
-              disabled={sending || (!manualText.trim() && !attachedFiles.length && !attachedMedia.length)}
+              disabled={sending || uploads.length > 0 || (!manualText.trim() && !attachedMedia.length)}
               aria-label="Versturen"
               className="w-10 h-10 flex items-center justify-center bg-accent disabled:opacity-40 text-white rounded-full hover:bg-accent-hover transition-colors shrink-0"
             >

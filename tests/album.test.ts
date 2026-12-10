@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { albumRoles, imageItems, isPhotoLabel } from '../lib/album.ts'
+import { albumRoles, imageItems, isPhotoLabel, isFileLabel } from '../lib/album.ts'
 
 const img = (id: string) => JSON.stringify([{ id, contentType: 'image/jpeg' }])
 let nextId = 1
@@ -75,4 +75,16 @@ test('that notice stays when no album follows it', () => {
   assert.equal(albumRoles([n, photo('2026-12-04 10:32:02')]).has(n.id), false)
   const late = text('2026-12-04 10:30:00', '⚠️ Niet-ondersteund bericht')
   assert.equal(albumRoles([late, photo('2026-12-04 10:32:02'), photo('2026-12-04 10:32:03')]).has(late.id), false)
+})
+
+test('a file sent without text only carries a placeholder label, which the bubble leaves out', () => {
+  const pdf = JSON.stringify([{ id: '1.pdf', contentType: 'application/pdf', name: '55086176_RETURN_DHLDELabel.pdf' }])
+  assert.equal(isFileLabel('📎 55086176_RETURN_DHLDELabel.pdf', pdf), true)
+  assert.equal(isFileLabel('📎 Bijlage', pdf), true)
+  assert.equal(isFileLabel('', pdf), true)
+  assert.equal(isFileLabel('Hier is je retourlabel', pdf), false)
+  assert.equal(isFileLabel('📎 ander.pdf', pdf), false)
+  assert.equal(isFileLabel('📎 Bijlage', null), false)
+  const two = JSON.stringify([{ id: '1.pdf', contentType: 'application/pdf' }, { id: '2.mp4', contentType: 'video/mp4' }])
+  assert.equal(isFileLabel('📎 Bijlage, 🎥 Video', two), true)
 })

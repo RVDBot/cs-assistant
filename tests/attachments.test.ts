@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { attachmentsRule } from '../lib/conversation-context.ts'
+import { attachmentsRule, pdfsToRead } from '../lib/conversation-context.ts'
 import { validStoredMedia } from '../lib/file-types.ts'
 
 test('without attachments the AI gets no attachment rule', () => {
@@ -32,4 +32,24 @@ test('media with an unsafe id or the wrong shape is refused', () => {
   assert.equal(validStoredMedia([{ id: '../db.sqlite', contentType: 'application/pdf' }]), null)
   assert.equal(validStoredMedia([{ contentType: 'application/pdf' }]), null)
   assert.equal(validStoredMedia('abc.pdf'), null)
+})
+
+test('with the pdf itself included, the AI is told to read it and use what it says', () => {
+  const rule = attachmentsRule(['55086176_RETURN_DHLDELabel.pdf'], 1)
+  assert.match(rule, /55086176_RETURN_DHLDELabel\.pdf/)
+  assert.match(rule, /included above/i)
+  assert.match(rule, /never promise to send it later/i)
+  assert.doesNotMatch(attachmentsRule(['foto.jpg'], 0), /included above/i)
+})
+
+test('only pdfs are given to the AI to read, at most three', () => {
+  const media = [
+    { id: '1.pdf', contentType: 'application/pdf', name: 'a.pdf' },
+    { id: '2.jpg', contentType: 'image/jpeg', name: 'b.jpg' },
+    { id: '3.pdf', contentType: 'application/pdf' },
+    { id: '4.pdf', contentType: 'application/pdf' },
+    { id: '5.pdf', contentType: 'application/pdf' },
+  ]
+  assert.deepEqual(pdfsToRead(media).map(m => m.id), ['1.pdf', '3.pdf', '4.pdf'])
+  assert.deepEqual(pdfsToRead([]), [])
 })

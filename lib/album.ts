@@ -43,6 +43,24 @@ export function isPhotoLabel(text: string | null | undefined): boolean {
   return /^\s*(?:📷 Afbeelding(?:,\s*|\s*$))*$/u.test(text || '')
 }
 
+// What the app writes as text for a file sent without any (see messages and inbound WhatsApp)
+const MEDIA_LABELS = new Set(['📎 Bijlage', '📷 Afbeelding', '🎥 Video', '🎵 Audio'])
+
+/**
+ * True when the text of a message with files is only the placeholder written for files sent
+ * without text ("📎 Factuur.pdf", "📎 Bijlage, 🎥 Video"): the bubble shows the files instead.
+ */
+export function isFileLabel(text: string | null | undefined, mediaUrl: string | null | undefined): boolean {
+  let items: MediaItem[]
+  try { items = JSON.parse(mediaUrl || 'null') } catch { return false }
+  if (!Array.isArray(items) || !items.length) return false
+  const t = (text || '').trim()
+  if (!t) return true
+  const labels = new Set([...MEDIA_LABELS, ...items.filter(m => m?.name).map(m => `📎 ${m.name}`)])
+  // A file name may itself hold ", ": the whole text first
+  return labels.has(t) || t.split(', ').every(part => labels.has(part))
+}
+
 function seconds(sentAt: string): number {
   return new Date(sentAt.includes('T') ? sentAt : sentAt.replace(' ', 'T') + 'Z').getTime() / 1000
 }

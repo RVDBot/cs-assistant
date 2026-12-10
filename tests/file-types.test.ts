@@ -15,10 +15,25 @@ test('photos, video, audio and pdf keep their type so they show inline', () => {
   }
 })
 
-test('uploads are limited to photos and video, no svg', () => {
+test('uploads are limited to photos, video and pdf, no svg', () => {
   assert.equal(UPLOAD_TYPES.has('image/png'), true)
   assert.equal(UPLOAD_TYPES.has('video/mp4'), true)
+  assert.equal(UPLOAD_TYPES.has('application/pdf'), true)
   assert.equal(UPLOAD_TYPES.has('image/svg+xml'), false)
+  assert.equal(UPLOAD_TYPES.has('text/html'), false)
+})
+
+test('an uploaded file is stored with the extension of its type', async () => {
+  const { uploadExtension } = await import('../lib/file-types.ts')
+  assert.equal(uploadExtension('application/pdf'), '.pdf')
+  assert.equal(uploadExtension('image/jpeg'), '.jpg')
+  assert.equal(uploadExtension('video/3gpp'), '.3gp')
+  assert.equal(uploadExtension('application/zip'), '')
+})
+
+test('the file picker offers exactly the types that can be uploaded', async () => {
+  const { UPLOAD_ACCEPT } = await import('../lib/file-types.ts')
+  assert.deepEqual(new Set(UPLOAD_ACCEPT.split(',')), UPLOAD_TYPES)
 })
 
 test('file responses are sandboxed, but a sandboxed file may still be downloaded', () => {

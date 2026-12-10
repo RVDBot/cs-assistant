@@ -10,7 +10,7 @@ import TodoSheet from '@/components/TodoSheet'
 import MonsterAvatar from '@/components/MonsterAvatar'
 import PhotoAlbum from '@/components/PhotoAlbum'
 import Lightbox, { type LightboxItem } from '@/components/Lightbox'
-import { safeServeType } from '@/lib/file-types'
+import { safeServeType, UPLOAD_TYPES, UPLOAD_ACCEPT } from '@/lib/file-types'
 import dynamic from 'next/dynamic'
 import { albumRoles, imageItems, isPhotoLabel } from '@/lib/album'
 import EmailFrame from '@/components/EmailFrame'
@@ -160,6 +160,8 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     setPdfView({ src, filename })
   }
   const [attachedFiles, setAttachedFiles] = useState<File[]>([])
+  // Files that cannot be sent (a Word file, an iPhone HEIC photo): said, not silently dropped
+  const [attachNote, setAttachNote] = useState<string | null>(null)
   // Attachments already stored on the server (the invoice pdf), sent along as media
   const setAttachedMedia = (update: StoredMedia[] | ((prev: StoredMedia[]) => StoredMedia[])) =>
     onAttachedMediaChange?.(typeof update === 'function' ? update : () => update)
@@ -397,8 +399,13 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   }
 
   function addFiles(files: FileList | File[]) {
-    const allowed = Array.from(files).filter(f => f.type.startsWith('image/') || f.type.startsWith('video/'))
+    const all = Array.from(files)
+    const allowed = all.filter(f => UPLOAD_TYPES.has(f.type))
+    const refused = all.filter(f => !UPLOAD_TYPES.has(f.type))
     if (allowed.length) setAttachedFiles(prev => [...prev, ...allowed])
+    setAttachNote(refused.length
+      ? `${refused.map(f => f.name || 'Bestand').join(', ')} kan niet mee: alleen foto's (jpg, png, gif, webp), video's (mp4) en pdf's.`
+      : null)
   }
 
   /** "Factuur toevoegen" in the order details: pdf + line in the reply box, via the customer's channel */
@@ -447,7 +454,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
           const uploadRes = await fetch('/api/media/upload', { method: 'POST', body: form })
           if (!uploadRes.ok) throw new Error('Upload mislukt')
           const uploaded = await uploadRes.json()
-          media.push({ id: uploaded.id, contentType: uploaded.contentType })
+          media.push({ id: uploaded.id, contentType: uploaded.contentType, ...(uploaded.name ? { name: uploaded.name } : {}) })
         }
       }
       setUploading(false)
@@ -468,6 +475,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         setManualText('')
         setAttachedFiles([])
         setAttachedMedia([])
+        setAttachNote(null)
         setReplyTo(null)
         onMessageSent?.()
         await load()
@@ -548,8 +556,20 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     )
   }
 
+  // A file can be dropped anywhere on the conversation, not only on the reply box; not while
+  // only a template can go out (the WhatsApp window closed)
+  const canDropFiles = !(windowExpired && sendChannel === 'whatsapp')
+  const isFileDrag = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files')
+
   return (
-    <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-surface-0">
+    <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-surface-0"
+      onDragOver={e => { if (!canDropFiles || !isFileDrag(e)) return; e.preventDefault(); setDragging(true) }}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false) }}
+      onDrop={e => {
+        if (!canDropFiles || !isFileDrag(e)) return
+        e.preventDefault(); setDragging(false)
+        if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files)
+      }}>
       {/* Header */}
       <div className="safe-top md:pt-0 bg-surface-1 border-b border-border shrink-0">
       <div className="flex items-center gap-2 md:gap-3 px-4 py-2 md:py-3">
@@ -1131,9 +1151,6 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         /* Normal manual send input */
         <div
           className={`bg-surface-1 border-t shrink-0 transition-colors ${dragging ? 'border-accent bg-accent-subtle' : 'border-border'}`}
-          onDragOver={e => { e.preventDefault(); setDragging(true) }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files) }}
         >
           {/* Replying to a specific message */}
           {replyTo && sendChannel === 'whatsapp' && (
@@ -1163,7 +1180,19 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   </button>
                 </div>
               ))}
-              {attachedFiles.map((f, i) => (
+              {attachedFiles.map((f, i) => f.type === 'application/pdf' ? (
+                <div key={i} className="h-10 flex items-center gap-1.5 pl-3 pr-1 rounded-lg border border-border bg-surface-2 text-xs text-text-primary">
+                  <FileText className="w-4 h-4 text-text-tertiary shrink-0" />
+                  <span className="truncate max-w-[180px]">{f.name}</span>
+                  <button
+                    onClick={() => setAttachedFiles(prev => prev.filter((_, j) => j !== i))}
+                    aria-label="Bijlage verwijderen"
+                    className="w-8 h-8 flex items-center justify-center text-text-tertiary hover:text-danger"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
                 <div key={i} className="relative group">
                   {f.type.startsWith('image/') ? (
                     <img src={URL.createObjectURL(f)} alt={f.name} className="w-16 h-16 object-cover rounded-lg border border-border" />
@@ -1183,6 +1212,15 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               ))}
             </div>
           )}
+          {attachNote && (
+            <div className="px-4 pt-3 flex items-start gap-2 text-[11px] text-warning">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+              <span className="flex-1">{attachNote}</span>
+              <button onClick={() => setAttachNote(null)} aria-label="Melding sluiten" className="w-6 h-6 -m-1 flex items-center justify-center text-text-tertiary hover:text-text-primary">
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
           <div className="px-3 md:px-4 py-3 flex items-end gap-1.5 md:gap-2">
             <select
               value={sendChannel}
@@ -1195,7 +1233,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*,video/*"
+              accept={UPLOAD_ACCEPT}
               multiple
               className="hidden"
               onChange={e => { if (e.target.files?.length) { addFiles(e.target.files); e.target.value = '' } }}
@@ -1203,9 +1241,10 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             <button
               onClick={() => fileInputRef.current?.click()}
               className="w-10 h-10 flex items-center justify-center text-text-tertiary hover:text-text-primary transition-colors shrink-0"
-              title="Foto of video toevoegen"
+              title="Bijlage toevoegen (foto, video of pdf)"
+              aria-label="Bijlage toevoegen"
             >
-              <ImageIcon className="w-5 h-5" />
+              <Paperclip className="w-5 h-5" />
             </button>
             <textarea
               ref={inputRef}
@@ -1221,12 +1260,12 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               onKeyDown={handleKeyDown}
               onPaste={e => {
                 const files = Array.from(e.clipboardData.items)
-                  .filter(item => item.type.startsWith('image/'))
+                  .filter(item => item.kind === 'file')
                   .map(item => item.getAsFile())
                   .filter((f): f is File => f !== null)
                 if (files.length) { addFiles(files); e.preventDefault() }
               }}
-              placeholder={dragging ? 'Sleep hier je foto naartoe...' : 'Bericht…'}
+              placeholder={dragging ? 'Laat je bestand hier los…' : 'Bericht…'}
               rows={1}
               className="flex-1 bg-surface-2 text-text-primary text-sm px-3 py-2 rounded-lg outline-none border border-border focus:border-accent placeholder:text-text-tertiary resize-none max-h-32"
               style={{ height: 'auto' }}

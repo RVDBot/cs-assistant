@@ -8,8 +8,26 @@ const INLINE_TYPES = new Set([
   'application/pdf',
 ])
 
-/** Types the app may upload to send over WhatsApp. No svg: it can carry scripts. */
-export const UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/3gpp'])
+// Types the app may upload to send over WhatsApp or e-mail, with the extension they are stored
+// under. No svg: it can carry scripts. A pdf goes to WhatsApp as a document, with its name.
+const UPLOAD_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/gif': '.gif',
+  'image/webp': '.webp',
+  'video/mp4': '.mp4',
+  'video/3gpp': '.3gp',
+  'application/pdf': '.pdf',
+}
+
+export const UPLOAD_TYPES = new Set(Object.keys(UPLOAD_EXTENSIONS))
+
+/** For a file input's `accept`: the browser offers only what can be uploaded. */
+export const UPLOAD_ACCEPT = Object.keys(UPLOAD_EXTENSIONS).join(',')
+
+export function uploadExtension(type: string): string {
+  return UPLOAD_EXTENSIONS[type] || ''
+}
 
 /**
  * Every file response runs sandboxed: even a disguised html file cannot run in the app.

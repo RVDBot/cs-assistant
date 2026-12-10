@@ -48,6 +48,8 @@ interface Message {
   status_error?: string | null
   twilio_sid?: string | null
   reply_to?: string | null
+  /** A message held for its 20 seconds (status 'held'): how long it can still be taken back */
+  send_in_ms?: number
 }
 
 interface Conversation {
@@ -134,9 +136,11 @@ interface Props {
   onOpenAI?: () => void
   /** Shown above the messages, e.g. the order-error card */
   header?: React.ReactNode
+  /** An AI answer taken back within its 20 seconds: back into the AI panel */
+  onRestoreAnswer?: (answer: { dutch: string; customerLang: string }) => void
 }
 
-export default function ChatWindow({ conversationId, onConversationLoad, onMessageSent, attachedMedia = NO_MEDIA, onAttachedMediaChange, onChannelChange, onBack, onOpenSettings, onOpenContext, onOpenKnowledge, onArchived, onOpenAI, header }: Props) {
+export default function ChatWindow({ conversationId, onConversationLoad, onMessageSent, attachedMedia = NO_MEDIA, onAttachedMediaChange, onChannelChange, onBack, onOpenSettings, onOpenContext, onOpenKnowledge, onArchived, onOpenAI, header, onRestoreAnswer }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [loading, setLoading] = useState(false)
@@ -189,6 +193,12 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const setAttachedMedia = (update: StoredMedia[] | ((prev: StoredMedia[]) => StoredMedia[])) =>
     onAttachedMediaChange?.(typeof update === 'function' ? update : () => update)
   const [dragging, setDragging] = useState(false)
+  // Held messages: when each really goes out (local clock, from the server's time left), a clock
+  // that ticks while one waits, and a note when taking back came too late
+  const holdDeadlines = useRef<Record<number, number>>({})
+  const [now, setNow] = useState(() => Date.now())
+  const [undoing, setUndoing] = useState<number | null>(null)
+  const [undoNote, setUndoNote] = useState<string | null>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
   const prevMessagesLength = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -301,6 +311,12 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       if (!res.ok) return
       const data = await res.json()
       setConversation(data.conversation)
+      const deadlines: Record<number, number> = {}
+      for (const m of data.messages as Message[]) {
+        if (m.status === 'held' && typeof m.send_in_ms === 'number') deadlines[m.id] = Date.now() + m.send_in_ms
+      }
+      holdDeadlines.current = deadlines
+      setNow(Date.now())
       setMessages(data.messages)
       setProvider(data.provider === 'meta' ? 'meta' : 'twilio')
       onConversationLoad?.(data.conversation)
@@ -481,6 +497,50 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
       alert(`Reageren mislukt: ${data?.error || 'geen verbinding'}`)
     }
     await load()
+  }
+
+  // The countdown of a held message ticks every half second while one waits
+  const hasHeld = messages.some(m => m.status === 'held')
+  useEffect(() => {
+    if (!hasHeld) return
+    const t = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(t)
+  }, [hasHeld])
+
+  /** Takes a held message back and puts its text where it came from: the reply box or the AI panel. */
+  async function undoSend(msg: Message) {
+    if (undoing !== null) return
+    setUndoing(msg.id)
+    setUndoNote(null)
+    try {
+      const res = await fetch(`/api/messages/${msg.id}/undo`, { method: 'POST' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setUndoNote(data.error || 'Intrekken mislukt')
+        return
+      }
+      const media: StoredMedia[] = (data.media || []).map((m: { id: string; contentType: string; name?: string }) => ({ ...m, name: m.name || 'Bijlage' }))
+      if (media.length) setAttachedMedia(prev => [...prev.filter(p => !media.some(m => m.id === p.id)), ...media])
+      if (data.channel === 'whatsapp' || data.channel === 'email') {
+        setSendChannel(data.channel)
+        onChannelChange?.(data.channel)
+      }
+      if (data.kind === 'ai') {
+        onRestoreAnswer?.({ dutch: data.content, customerLang: data.customerText })
+      } else {
+        setManualText(data.sendText || '')
+        if (data.replyTo) {
+          const quoted = messages.find(m => m.twilio_sid === data.replyTo)
+          setReplyTo({ sid: data.replyTo, text: quoted ? (quoted.content_customer_lang || quoted.content) : '' })
+        }
+        inputRef.current?.focus()
+      }
+    } catch {
+      setUndoNote('Intrekken mislukt: geen verbinding')
+    } finally {
+      setUndoing(null)
+      await load()
+    }
   }
 
   async function sendManual() {
@@ -817,7 +877,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               )}
               <div className={`group flex ${isInbound ? 'justify-start' : 'justify-end'} mb-1`}>
                 {/* An email in its frame cannot size the bubble to its text, so it gets the full width */}
-                <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound && msg.channel === 'email' && msg.email_html ? 'w-full' : ''} ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} ${photoOnly ? 'p-1' : 'px-3 py-2'} rounded-lg`}>
+                <div className={`max-w-[85%] md:max-w-[70%] min-w-[80px] ${isInbound && msg.channel === 'email' && msg.email_html ? 'w-full' : ''} ${isInbound ? 'bubble-inbound' : 'bubble-outbound'} ${status?.kind === 'held' ? 'opacity-70' : ''} ${photoOnly ? 'p-1' : 'px-3 py-2'} rounded-lg`}>
                   {/* A reply to a specific message: show what it refers to */}
                   {msg.reply_to && (() => {
                     const quoted = messages.find(m => m.twilio_sid === msg.reply_to)
@@ -989,7 +1049,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                       <span title={status.label} aria-label={status.label}>
                         {status.kind === 'read' ? <CheckCheck className="w-3.5 h-3.5 text-emerald-300" /> :
                           status.kind === 'delivered' ? <CheckCheck className="w-3 h-3 text-white/70" /> :
-                          status.kind === 'pending' ? <Clock className="w-3 h-3 text-white/60" /> :
+                          status.kind === 'pending' || status.kind === 'held' ? <Clock className="w-3 h-3 text-white/60" /> :
                           status.kind === 'failed' ? <AlertTriangle className="w-3 h-3 text-red-200" /> :
                           status.kind === 'notSent' ? <AlertTriangle className="w-3 h-3 text-yellow-300" /> :
                           <Check className="w-3 h-3 text-white/70" />}
@@ -1044,7 +1104,27 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   </span>
                 </div>
               )}
-              {status && status.kind !== 'failed' && status.kind !== 'notSent' && tail.id === lastOutboundId && (
+              {status?.kind === 'held' && (() => {
+                const left = Math.max(0, Math.ceil(((holdDeadlines.current[tail.id] ?? now) - now) / 1000))
+                return (
+                  <div className="flex justify-end items-center gap-2 -mt-0.5 mb-1.5">
+                    <span className="text-[11px] text-text-tertiary tabular-nums">
+                      {left > 0 ? `Wordt over ${left} s verstuurd` : 'Wordt verstuurd…'}
+                    </span>
+                    {left > 0 && (
+                      <button
+                        onClick={() => undoSend(tail)}
+                        disabled={undoing !== null}
+                        className="h-8 px-3 rounded-md border border-border bg-surface-1 text-xs font-medium text-text-primary hover:bg-surface-2 disabled:opacity-50 flex items-center gap-1.5"
+                      >
+                        {undoing === tail.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                        Intrekken
+                      </button>
+                    )}
+                  </div>
+                )
+              })()}
+              {status && status.kind !== 'failed' && status.kind !== 'notSent' && status.kind !== 'held' && tail.id === lastOutboundId && (
                 <div className="flex justify-end -mt-0.5 mb-1.5">
                   <span className={`text-[11px] ${status.kind === 'read' ? 'text-success font-medium' : 'text-text-tertiary'}`}>
                     {status.label}{(status.kind === 'read' || status.kind === 'delivered') && tail.status_at ? ` · ${formatTime(tail.status_at)}` : ''}
@@ -1226,6 +1306,15 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   <span className="truncate max-w-[180px]">{u.name}</span>
                 </div>
               ))}
+            </div>
+          )}
+          {undoNote && (
+            <div className="px-4 pt-3 flex items-start gap-2 text-[11px] text-warning">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+              <span className="flex-1">{undoNote}</span>
+              <button onClick={() => setUndoNote(null)} aria-label="Melding sluiten" className="w-6 h-6 -m-1 flex items-center justify-center text-text-tertiary hover:text-text-primary">
+                <X className="w-3 h-3" />
+              </button>
             </div>
           )}
           {attachNote && (

@@ -47,6 +47,9 @@ export default function Home() {
     setAttached(prev => ({ convId: selectedConvId, media: update(prev?.convId === selectedConvId ? prev.media : []) }))
   }, [selectedConvId])
 
+  // An AI answer taken back within its 20 seconds goes back into the AI panel
+  const [restoredAnswer, setRestoredAnswer] = useState<{ convId: number; dutch: string; customerLang: string; key: number } | null>(null)
+
   // Mobile navigation: 'list' or 'chat'
   const [mobileView, setMobileView] = useState<'list' | 'chat'>('list')
   const [showMobileAI, setShowMobileAI] = useState(false)
@@ -196,6 +199,11 @@ export default function Home() {
           onOpenKnowledge={() => setShowKnowledge(true)}
           onArchived={showArchiveUndo}
           onOpenAI={() => setShowMobileAI(true)}
+          onRestoreAnswer={answer => {
+            if (selectedConvId === null) return
+            setRestoredAnswer({ convId: selectedConvId, ...answer, key: Date.now() })
+            setShowMobileAI(true)
+          }}
         />
       </div>
 
@@ -229,6 +237,7 @@ export default function Home() {
               onClose={() => setShowMobileAI(false)}
               sendChannel={sendChannel}
               onLanguageChange={handleLanguageChange}
+              restore={restoredAnswer}
             />
           </div>
         </div>

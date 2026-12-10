@@ -1,9 +1,10 @@
 'use client'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { Sparkles, Send, Copy, Loader2, Languages, X, ChevronDown, FileText } from 'lucide-react'
+import { Sparkles, Send, Copy, Loader2, Languages, X, ChevronDown, FileText, AlertTriangle } from 'lucide-react'
 import { getLanguageName, LANGUAGE_NAMES } from '@/lib/utils'
 import ConfidenceBar from './ConfidenceBar'
+import { looksUntranslated } from '@/lib/send-hold'
 
 interface Conversation {
   id: number
@@ -64,9 +65,11 @@ interface Props {
   onClose?: () => void
   sendChannel?: 'whatsapp' | 'email'
   onLanguageChange?: (lang: string) => void
+  /** An AI answer taken back within its 20 seconds: shown again to change and resend */
+  restore?: { convId: number; dutch: string; customerLang: string; key: number } | null
 }
 
-export default function AIPanel({ conversation, attachedMedia = [], onMessageSent, onClose, sendChannel, onLanguageChange }: Props) {
+export default function AIPanel({ conversation, attachedMedia = [], onMessageSent, onClose, sendChannel, onLanguageChange, restore }: Props) {
   // Per-conversation state cache: keeps answer/state when switching away and back
   const cache = useRef<Record<number, ConvState>>({})
   const convId = conversation?.id ?? null
@@ -109,6 +112,13 @@ export default function AIPanel({ conversation, attachedMedia = [], onMessageSen
     setCopied(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convId])
+
+  // A taken-back answer comes back as the draft (after the conversation switch above has run)
+  useEffect(() => {
+    if (!restore || restore.convId !== convId) return
+    patch({ answer: { dutch: restore.dutch, customerLang: restore.customerLang, confidence: null, reason: '' }, error: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restore?.key])
 
   function patch(updates: Partial<ConvState>) {
     setState(prev => {
@@ -431,6 +441,14 @@ export default function AIPanel({ conversation, attachedMedia = [], onMessageSen
                     <span className="text-text-tertiary shrink-0">gaat mee</span>
                   </span>
                 ))}
+              </div>
+            )}
+
+            {/* The text for the customer is still Dutch: say so before it goes out */}
+            {looksUntranslated(answer.dutch, answer.customerLang, conversation.detected_language) && (
+              <div className="flex items-start gap-2 bg-warning-subtle border border-warning/30 rounded-lg px-3 py-2 text-warning text-xs">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                <span>De tekst voor de klant is Nederlands, niet {langName}. Vraag de AI het antwoord in het {langName} te zetten.</span>
               </div>
             )}
 

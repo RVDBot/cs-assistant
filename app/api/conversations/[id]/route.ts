@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { holdLeftMs } from '@/lib/send-hold'
 import { getDb } from '@/lib/db'
 import { getProvider } from '@/lib/whatsapp'
 
@@ -13,9 +14,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const conv = db.prepare('SELECT * FROM conversations WHERE id = ?').get(idNum)
   if (!conv) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  const messages = db.prepare(`
+  const now = Date.now()
+  const messages = (db.prepare(`
     SELECT * FROM messages WHERE conversation_id = ? ORDER BY sent_at ASC
-  `).all(idNum)
+  `).all(idNum) as { status: string; send_after: string | null }[])
+    // A held message: how long it can still be taken back (from the server's clock)
+    .map(m => m.status === 'held' ? { ...m, send_in_ms: holdLeftMs(m.send_after, now) } : m)
 
   // Mark as read
   db.prepare('UPDATE conversations SET unread_count = 0 WHERE id = ?').run(idNum)

@@ -59,3 +59,9 @@ test('the error code is read from a provider error message', async () => {
   assert.equal(errorCodeFrom('Twilio credentials not configured'), null)
   assert.equal(errorCodeFrom('Meta: Application does not have permission (code 10, subcode 2494049): Je account …'), '10')
 })
+
+test('a message held for its 20 seconds, then being sent', () => {
+  assert.deepEqual(statusInfo('held', 'whatsapp'), { label: 'Nog niet verstuurd', kind: 'held' })
+  assert.deepEqual(statusInfo('held', 'email'), { label: 'Nog niet verstuurd', kind: 'held' })
+  assert.deepEqual(statusInfo('sending', 'email'), { label: 'Wordt verstuurd', kind: 'pending' })
+})

@@ -235,6 +235,13 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE conversations ADD COLUMN last_inbound_at DATETIME`) } catch {}
   try { db.exec(`ALTER TABLE messages ADD COLUMN template_id INTEGER`) } catch {}
 
+  // A sent message is held 20 seconds (status 'held') so it can be taken back: when it goes
+  // out (ISO), the exact text that goes out, and who wrote it ('manual' or 'ai', for learning)
+  try { db.exec(`ALTER TABLE messages ADD COLUMN send_after TEXT`) } catch {}
+  try { db.exec(`ALTER TABLE messages ADD COLUMN send_text TEXT`) } catch {}
+  try { db.exec(`ALTER TABLE messages ADD COLUMN send_kind TEXT`) } catch {}
+  try { db.exec(`CREATE INDEX IF NOT EXISTS idx_messages_held ON messages(send_after) WHERE status = 'held'`) } catch {}
+
   // Backfill last_inbound_at from existing inbound messages
   try {
     db.exec(`

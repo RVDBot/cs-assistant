@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseDbTime, formatTimestamp, formatNow, dayPart, shouldGreet, type TimedMessage } from '../lib/conversation-context.ts'
+import { parseDbTime, formatTimestamp, formatNow, dayPart, shouldGreet, type TimedMessage, replyLanguageRule } from '../lib/conversation-context.ts'
 
 const at = (iso: string) => new Date(iso)
 const msg = (direction: 'inbound' | 'outbound', iso: string): TimedMessage => ({ direction, sentAt: at(iso) })
@@ -75,4 +75,16 @@ test('a follow-up without a new customer message counts from now', () => {
 test('email always greets', () => {
   const m = [msg('outbound', '2026-10-14T09:00:00Z'), msg('inbound', '2026-10-14T09:30:00Z')]
   assert.equal(shouldGreet(m, now, 'email'), true)
+})
+
+test('the reply language is named, also for an improved draft written in Dutch', () => {
+  const rule = replyLanguageRule('fr')
+  assert.match(rule, /answer_customer_lang/)
+  assert.match(rule, /French/)
+  assert.match(rule, /Dutch/)
+  assert.match(replyLanguageRule('de'), /German/)
+  // A Dutch customer gets the same text twice
+  assert.match(replyLanguageRule('nl'), /Dutch/)
+  // An unknown code is still named
+  assert.match(replyLanguageRule('ro'), /\bro\b/)
 })

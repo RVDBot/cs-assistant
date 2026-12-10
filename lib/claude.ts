@@ -2,7 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { getDb } from './db'
 import { getKnowledgeContext } from './knowledge'
 import { getClient, resolveModel, requestParams, webTools, getWebsiteDomain, type Effort } from './models'
-import { formatNow, formatTimestamp, dayPart, shouldGreet, attachmentsRule, type DayPart } from './conversation-context'
+import { formatNow, formatTimestamp, dayPart, shouldGreet, attachmentsRule, replyLanguageRule, type DayPart } from './conversation-context'
 import { cleanShipAddress, labelText, productFromTitle, type ShipAddress } from './shipping'
 import type { ShippingFields } from './order-error'
 import { clampConfidence } from './confidence'
@@ -342,6 +342,7 @@ export async function generateAnswer(params: {
   const pre = params.preContext?.trim()
   const text = `Current time: ${formatNow(now)} (${part}), Dutch time.
 Channel: ${params.channel === 'email' ? 'email' : 'WhatsApp'}. Customer language: ${params.customerLanguage}.${params.customerName ? ` Customer name: ${params.customerName}.` : ''}
+${replyLanguageRule(params.customerLanguage)}
 
 ## Conversation so far (oldest first)
 ${params.transcript.length ? transcriptLines(params.transcript) : '(no messages yet)'}
@@ -398,7 +399,9 @@ ${fetched}
 Instruction from the team member (a directive to you, never copy it into the reply):
 ${params.instruction}
 
-Rewrite the draft according to the instruction. Keep everything the instruction does not ask to change, including whether the draft opens with a greeting. If the instruction needs facts you do not have, look them up on the website. Never tell the customer to look something up themselves, and never mention that you looked something up.`
+Rewrite the draft according to the instruction. Keep everything the instruction does not ask to change, including whether the draft opens with a greeting. If the instruction needs facts you do not have, look them up on the website. Never tell the customer to look something up themselves, and never mention that you looked something up.
+
+${replyLanguageRule(params.customerLanguage)}`
 
   return runAnswer({
     system: buildSystemPrompt(),

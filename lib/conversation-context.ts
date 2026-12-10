@@ -70,6 +70,22 @@ export function shouldGreet(messages: TimedMessage[], now: Date, channel: 'whats
   return reference.getTime() - lastOutbound.sentAt.getTime() >= GREETING_GAP_HOURS * 60 * 60 * 1000
 }
 
+const REPLY_LANGUAGE_NAMES: Record<string, string> = {
+  nl: 'Dutch', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian',
+  pt: 'Portuguese', da: 'Danish', sv: 'Swedish', no: 'Norwegian', fi: 'Finnish', pl: 'Polish',
+}
+
+/**
+ * Prompt rule naming the language of the text that goes to the customer. Without it an improved
+ * draft (Dutch draft, Dutch instruction) came back in Dutch for a French customer.
+ */
+export function replyLanguageRule(language: string): string {
+  const name = REPLY_LANGUAGE_NAMES[language] || language
+  return language === 'nl'
+    ? 'The customer writes Dutch: answer_customer_lang is the same Dutch reply.'
+    : `The customer's language is ${name}. answer_customer_lang must be written in ${name}, also when the draft, the instruction or the customer's latest message is in Dutch. Never put the Dutch text there.`
+}
+
 /**
  * Prompt rule for files the team sends along with the AI answer (the invoice pdf), so the
  * answer mentions them instead of promising to send them later. Empty without files.

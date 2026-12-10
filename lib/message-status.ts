@@ -19,11 +19,14 @@ export function nextStatus(current: string, incoming: string): string | null {
   return next > cur || (FAILED.has(current) && next >= PROGRESS.delivered) ? incoming : null
 }
 
-export type StatusKind = 'pending' | 'sent' | 'delivered' | 'read' | 'failed' | 'notSent'
+export type StatusKind = 'held' | 'pending' | 'sent' | 'delivered' | 'read' | 'failed' | 'notSent'
 
 export function statusInfo(status: string, channel: string): { label: string; kind: StatusKind } {
+  // Still within its 20 seconds: it can be taken back
+  if (status === 'held') return { label: 'Nog niet verstuurd', kind: 'held' }
   if (status === 'demo') return { label: 'Niet verstuurd', kind: 'notSent' }
   if (FAILED.has(status)) return { label: 'Niet bezorgd', kind: 'failed' }
+  if (status === 'sending') return { label: 'Wordt verstuurd', kind: 'pending' }
   if (channel === 'email') return { label: 'Verstuurd', kind: 'sent' }
   if (status === 'read') return { label: 'Gelezen', kind: 'read' }
   if (status === 'delivered') return { label: 'Bezorgd', kind: 'delivered' }

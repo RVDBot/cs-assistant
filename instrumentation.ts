@@ -5,6 +5,10 @@ export async function register() {
     startEmailPolling()
     console.log('[instrumentation] Email polling gestart')
 
+    // Sent messages are held 20 seconds (to take back); this sends them when their time is up
+    const { startHeldSender } = await import('./lib/outbound')
+    startHeldSender()
+
     // Migrate existing Twilio media URLs to local storage (one-time, idempotent)
     const { migrateExistingMedia } = await import('./lib/media')
     migrateExistingMedia()

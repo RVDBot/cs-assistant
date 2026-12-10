@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { translateTemplate } from '@/lib/claude'
-import { checkLanguageBody, TEMPLATE_LANGUAGES } from '@/lib/meta-format'
+import { translateChecked, TEMPLATE_LANGUAGES } from '@/lib/meta-format'
 
 // "Vertaal met AI": the Dutch template text into the chosen languages, variables checked
 export async function POST(req: NextRequest) {
@@ -11,9 +11,9 @@ export async function POST(req: NextRequest) {
   const errors: Record<string, string> = {}
   await Promise.all(targets.map(async lang => {
     try {
-      const translated = await translateTemplate(text, lang)
+      // A translation that breaks Meta's rules (a variable at the end, say) gets one more try
+      const { text: translated, problem } = await translateChecked(text, feedback => translateTemplate(text, lang, feedback))
       translations[lang] = translated
-      const problem = checkLanguageBody(text, translated)
       if (problem) errors[lang] = problem
     } catch (e) {
       errors[lang] = e instanceof Error ? e.message : 'Vertalen mislukt'

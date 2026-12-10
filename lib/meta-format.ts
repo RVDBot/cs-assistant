@@ -263,6 +263,21 @@ export function checkLanguageBody(dutch: string, body: string): string | null {
   return checkTemplateBody(body) || checkPlaceholders(dutch, body)
 }
 
+/**
+ * A translation checked against Meta's rules; one that breaks them (most often a variable at the
+ * end) is asked for once more, with the refused text and the reason.
+ */
+export async function translateChecked(
+  dutch: string,
+  translate: (feedback: { previous: string; problem: string } | null) => Promise<string>,
+): Promise<{ text: string; problem: string | null }> {
+  const text = (await translate(null)).trim()
+  const problem = checkLanguageBody(dutch, text)
+  if (!problem) return { text, problem: null }
+  const retry = (await translate({ previous: text, problem })).trim()
+  return { text: retry, problem: checkLanguageBody(dutch, retry) }
+}
+
 /** The variable numbers in a template body, in order: '1', '2', … */
 export function templateVariables(body: string): string[] {
   return [...new Set((body.match(/\{\{(\d+)\}\}/g) || []).map(p => p.slice(2, -2)))].sort((a, b) => Number(a) - Number(b))

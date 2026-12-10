@@ -158,6 +158,30 @@ test('a corrected language must keep the variables of the Dutch text', async () 
   assert.match(checkLanguageBody(nl, 'Hoi {{1}}, er is nieuws over je bestelling.') || '', /\{\{2\}\}/)
 })
 
+test('a translation that breaks the rules is asked for once more, with the reason', async () => {
+  const { translateChecked } = await import('../lib/meta-format.ts')
+  const nl = 'Hi {{1}}, je bestelling {{2}} heeft een update!'
+  const asked: Array<{ previous: string; problem: string } | null> = []
+  const answers = ['Hi {{1}}, there is an update on your order {{2}}!', 'Hi {{1}}, your order {{2}} has an update!']
+  const result = await translateChecked(nl, async feedback => { asked.push(feedback); return answers[asked.length - 1] })
+  assert.deepEqual(result, { text: 'Hi {{1}}, your order {{2}} has an update!', problem: null })
+  assert.equal(asked[0], null)
+  assert.equal(asked[1]?.previous, 'Hi {{1}}, there is an update on your order {{2}}!')
+  assert.match(asked[1]?.problem || '', /eindigen/)
+})
+
+test('a good translation is asked for only once; a second wrong one keeps its reason', async () => {
+  const { translateChecked } = await import('../lib/meta-format.ts')
+  const nl = 'Hi {{1}}, je bestelling {{2}} heeft een update!'
+  let calls = 0
+  const good = await translateChecked(nl, async () => { calls++; return ' Hi {{1}}, your order {{2}} has an update! ' })
+  assert.equal(calls, 1)
+  assert.deepEqual(good, { text: 'Hi {{1}}, your order {{2}} has an update!', problem: null })
+  const bad = await translateChecked(nl, async () => 'Hi {{1}}, update on order {{2}}!')
+  assert.match(bad.problem || '', /eindigen/)
+  assert.equal(bad.text, 'Hi {{1}}, update on order {{2}}!')
+})
+
 test('the six shop languages are offered', () => {
   assert.deepEqual(TEMPLATE_LANGUAGES.map(l => l.code), ['nl', 'en', 'de', 'fr', 'es', 'it'])
 })

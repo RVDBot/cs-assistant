@@ -83,10 +83,14 @@ export async function detectLanguage(text: string, conversationId?: number): Pro
 const TEMPLATE_LANGUAGE_NAMES: Record<string, string> = { nl: 'Dutch', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian' }
 
 /** A WhatsApp template translated from Dutch, with its {{n}} variables untouched. */
-export async function translateTemplate(text: string, language: string): Promise<string> {
+export async function translateTemplate(text: string, language: string, feedback?: { previous: string; problem: string } | null): Promise<string> {
   const name = TEMPLATE_LANGUAGE_NAMES[language] || language
+  // A second try: the earlier translation and why it was refused (the reason is in Dutch)
+  const retry = feedback
+    ? `\n\nYour earlier translation was refused. Earlier translation:\n${feedback.previous}\n\nReason (in Dutch): ${feedback.problem}\nWrite a new translation that fixes this.`
+    : ''
   const translated = await simpleText(
-    `Translate this WhatsApp message template from Dutch to ${name}. It is a message from the web shop Speed Rope Shop to a customer. Keep every placeholder such as {{1}} or {{2}} exactly as it is (same number, same double braces), keep line breaks and emojis, and keep the tone friendly and professional. A placeholder may never be the first or the last thing in the text, not even with only punctuation or an emoji before or after it: WhatsApp refuses "…your order {{2}}!". If a natural translation would end with a placeholder, rephrase so a few words come after it ("your order {{2}} has an update!"). Return ONLY the translation, nothing else.\n\nTemplate:\n${text}`,
+    `Translate this WhatsApp message template from Dutch to ${name}. It is a message from the web shop Speed Rope Shop to a customer. Keep every placeholder such as {{1}} or {{2}} exactly as it is (same number, same double braces), keep line breaks and emojis, and keep the tone friendly and professional. A placeholder may never be the first or the last thing in the text, not even with only punctuation or an emoji before or after it: WhatsApp refuses "…your order {{2}}!". If a natural translation would end with a placeholder, rephrase so a few words come after it ("your order {{2}} has an update!"). Return ONLY the translation, nothing else.\n\nTemplate:\n${text}${retry}`,
     2000,
     'translate_template',
   )

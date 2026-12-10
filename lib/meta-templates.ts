@@ -2,6 +2,7 @@ import { getDb } from './db'
 import { log } from './logger'
 import { createMetaTemplate, editMetaTemplate, listMetaTemplates, deleteMetaTemplate } from './meta'
 import { checkLanguageBody, checkPlaceholders, checkTemplateBody, templateSlug, templateVariables, TEMPLATE_LANGUAGES } from './meta-format'
+import { checkButtonText, isDataPoint, DATA_POINTS, type DataPoint } from './template-fields'
 
 // WhatsApp templates managed at Meta (tables meta_templates / meta_template_languages).
 
@@ -26,8 +27,9 @@ export function applyTemplateStatus(metaId: string, name: string, language: stri
 // --- Templates written in one language, translated, submitted at once ---
 
 
-export interface TemplateVariable { key: string; label: string; example: string }
-export interface TemplateLanguageRow { id: number; language: string; body: string; status: string; reason: string | null; meta_id: string | null }
+/** `source`: the data point the value is filled in from when sending (null: the team types it) */
+export interface TemplateVariable { key: string; label: string; example: string; source?: DataPoint | null }
+export interface TemplateLanguageRow { id: number; language: string; body: string; button: string | null; status: string; reason: string | null; meta_id: string | null }
 export interface MetaTemplateRow {
   id: number; name: string; meta_name: string; category: string; source_language: string
   variables: TemplateVariable[]; languages: TemplateLanguageRow[]; created_at: string
@@ -39,7 +41,7 @@ export function listTemplates(): MetaTemplateRow[] {
   return templates.map(t => ({
     ...t,
     variables: JSON.parse(t.variables || '[]'),
-    languages: db.prepare('SELECT id, language, body, status, reason, meta_id FROM meta_template_languages WHERE template_id = ? ORDER BY id').all(t.id) as TemplateLanguageRow[],
+    languages: db.prepare('SELECT id, language, body, button, status, reason, meta_id FROM meta_template_languages WHERE template_id = ? ORDER BY id').all(t.id) as TemplateLanguageRow[],
   }))
 }
 
@@ -48,10 +50,14 @@ export function getTemplate(id: number): MetaTemplateRow | null {
 }
 
 /** Every rule Meta would reject a submission on, checked before anything is sent. Null when fine. */
-export function validateSubmission(input: { name: string; bodies: Record<string, string>; variables: TemplateVariable[] }): string | null {
+export function validateSubmission(input: { name: string; bodies: Record<string, string>; variables: TemplateVariable[]; buttons?: Record<string, string> }): string | null {
   if (!input.name.trim()) return 'Geef de template een naam'
   const source = input.bodies.nl
   if (!source) return 'De Nederlandse tekst ontbreekt'
+  // A button is optional; with one, every language has it in its own words
+  const buttons = input.buttons || {}
+  const hasButton = !!buttons.nl?.trim()
+  if (!hasButton && Object.values(buttons).some(b => b?.trim())) return 'Geef de knop ook een Nederlandse tekst'
   for (const [lang, body] of Object.entries(input.bodies)) {
     if (!TEMPLATE_LANGUAGES.some(l => l.code === lang)) return `Onbekende taal: ${lang}`
     const label = TEMPLATE_LANGUAGES.find(l => l.code === lang)!.label
@@ -61,6 +67,10 @@ export function validateSubmission(input: { name: string; bodies: Record<string,
       const placeholderError = checkPlaceholders(source, body)
       if (placeholderError) return `${label}: ${placeholderError}`
     }
+    if (hasButton) {
+      const buttonError = checkButtonText(buttons[lang] || '')
+      if (buttonError) return `${label}: ${buttonError}`
+    }
   }
   for (const key of templateVariables(source)) {
     if (!input.variables.find(v => v.key === key)?.example?.trim()) return `Geef een voorbeeldwaarde voor {{${key}}} (Meta vraagt daarom)`
@@ -68,24 +78,45 @@ export function validateSubmission(input: { name: string; bodies: Record<string,
   return null
 }
 
+/** What a variable stands for: a data point (named after it unless given a name) or a free label. */
+function variableMeaning(key: string, v: Partial<TemplateVariable> | undefined): { label: string; source: DataPoint | null } {
+  const source = isDataPoint(v?.source) ? v!.source! : null
+  const label = v?.label?.trim() || (source ? DATA_POINTS.find(d => d.value === source)!.label : `Variabele ${key}`)
+  return { label, source }
+}
+
+/**
+ * What each variable of a submitted template stands for. Only ours: Meta does not know it, so it
+ * changes nothing there and needs no review. The examples stay as they were submitted.
+ */
+export function setTemplateVariables(id: number, input: Partial<TemplateVariable>[]): MetaTemplateRow | null {
+  const template = getTemplate(id)
+  if (!template) return null
+  const variables = template.variables.map(v => ({ ...v, ...variableMeaning(v.key, input.find(x => x?.key === v.key) || v) }))
+  getDb().prepare('UPDATE meta_templates SET variables = ? WHERE id = ?').run(JSON.stringify(variables), id)
+  return getTemplate(id)
+}
+
 /** Stores the template and submits every language to Meta at once; each language gets its status. */
-export async function createAndSubmit(input: { name: string; category: 'UTILITY' | 'MARKETING'; bodies: Record<string, string>; variables: TemplateVariable[] }): Promise<MetaTemplateRow> {
+export async function createAndSubmit(input: { name: string; category: 'UTILITY' | 'MARKETING'; bodies: Record<string, string>; variables: TemplateVariable[]; buttons?: Record<string, string> }): Promise<MetaTemplateRow> {
   const db = getDb()
   let metaName = templateSlug(input.name)
   // A name Meta already has (or had) for another template: number it
   for (let i = 2; db.prepare('SELECT 1 FROM meta_templates WHERE meta_name = ?').get(metaName); i++) metaName = `${templateSlug(input.name)}_${i}`
   const variables = templateVariables(input.bodies.nl).map(key => {
     const v = input.variables.find(x => x.key === key)
-    return { key, label: v?.label?.trim() || `Variabele ${key}`, example: v?.example?.trim() || '' }
+    return { key, ...variableMeaning(key, v), example: v?.example?.trim() || '' }
   })
+  const hasButton = !!input.buttons?.nl?.trim()
   const templateId = Number(db.prepare('INSERT INTO meta_templates (name, meta_name, category, source_language, variables) VALUES (?, ?, ?, ?, ?)')
     .run(input.name.trim(), metaName, input.category, 'nl', JSON.stringify(variables)).lastInsertRowid)
   const examples = variables.map(v => v.example)
   for (const [language, body] of Object.entries(input.bodies)) {
-    const rowId = Number(db.prepare('INSERT INTO meta_template_languages (template_id, language, body, status) VALUES (?, ?, ?, ?)')
-      .run(templateId, language, body.trim(), 'PENDING').lastInsertRowid)
+    const button = hasButton ? input.buttons![language].trim() : null
+    const rowId = Number(db.prepare('INSERT INTO meta_template_languages (template_id, language, body, button, status) VALUES (?, ?, ?, ?, ?)')
+      .run(templateId, language, body.trim(), button, 'PENDING').lastInsertRowid)
     try {
-      const result = await createMetaTemplate({ name: metaName, language, category: input.category, body: body.trim(), examples })
+      const result = await createMetaTemplate({ name: metaName, language, category: input.category, body: body.trim(), examples, button })
       db.prepare('UPDATE meta_template_languages SET meta_id = ?, status = ? WHERE id = ?').run(result.id || null, result.status || 'PENDING', rowId)
     } catch (e) {
       db.prepare("UPDATE meta_template_languages SET status = 'ERROR', reason = ? WHERE id = ?").run(e instanceof Error ? e.message : String(e), rowId)
@@ -105,13 +136,17 @@ function sourceBody(template: MetaTemplateRow, row: TemplateLanguageRow): string
 }
 
 /** Why this corrected text cannot be submitted, or null when it can. */
-export function validateCorrection(template: MetaTemplateRow | null, language: string, body: string): string | null {
+export function validateCorrection(template: MetaTemplateRow | null, language: string, body: string, button: string | null = null): string | null {
   if (!template) return 'Template niet gevonden'
   const row = template.languages.find(l => l.language === language)
   if (!row) return `Deze template heeft geen taal ${language}`
   if (!CORRECTABLE.has(row.status)) return 'Alleen een taal met een fout of afwijzing kun je aanpassen'
   const problem = checkLanguageBody(sourceBody(template, row), body)
   if (problem) return problem
+  if (button?.trim()) {
+    const buttonError = checkButtonText(button)
+    if (buttonError) return buttonError
+  }
   if (templateVariables(body).length && template.variables.some(v => !v.example)) return 'Deze template heeft geen voorbeeldwaarden voor de variabelen; maak hem opnieuw aan met "Nieuw"'
   return null
 }
@@ -121,24 +156,25 @@ export function validateCorrection(template: MetaTemplateRow | null, language: s
  * rejected one is edited at Meta (it keeps its id). Either way it goes back into review; a new
  * error is stored on the language like the first time.
  */
-export async function resubmitLanguage(templateId: number, language: string, body: string): Promise<MetaTemplateRow> {
+export async function resubmitLanguage(templateId: number, language: string, body: string, button: string | null = null): Promise<MetaTemplateRow> {
   const db = getDb()
   const template = getTemplate(templateId)!
   const row = template.languages.find(l => l.language === language)!
   const text = body.trim()
+  const buttonText = button?.trim() || null
   const examples = template.variables.map(v => v.example)
   try {
     if (row.meta_id) {
-      await editMetaTemplate(row.meta_id, { body: text, examples })
-      db.prepare("UPDATE meta_template_languages SET body = ?, status = 'PENDING', reason = NULL WHERE id = ?").run(text, row.id)
+      await editMetaTemplate(row.meta_id, { body: text, examples, button: buttonText })
+      db.prepare("UPDATE meta_template_languages SET body = ?, button = ?, status = 'PENDING', reason = NULL WHERE id = ?").run(text, buttonText, row.id)
     } else {
-      const result = await createMetaTemplate({ name: template.meta_name, language, category: template.category === 'MARKETING' ? 'MARKETING' : 'UTILITY', body: text, examples })
-      db.prepare('UPDATE meta_template_languages SET body = ?, meta_id = ?, status = ?, reason = NULL WHERE id = ?').run(text, result.id || null, result.status || 'PENDING', row.id)
+      const result = await createMetaTemplate({ name: template.meta_name, language, category: template.category === 'MARKETING' ? 'MARKETING' : 'UTILITY', body: text, examples, button: buttonText })
+      db.prepare('UPDATE meta_template_languages SET body = ?, button = ?, meta_id = ?, status = ?, reason = NULL WHERE id = ?').run(text, buttonText, result.id || null, result.status || 'PENDING', row.id)
     }
     log('info', 'whatsapp', `Template "${template.name}" (${language}) opnieuw ingediend bij Meta`)
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e)
-    db.prepare("UPDATE meta_template_languages SET body = ?, status = 'ERROR', reason = ? WHERE id = ?").run(text, reason, row.id)
+    db.prepare("UPDATE meta_template_languages SET body = ?, button = ?, status = 'ERROR', reason = ? WHERE id = ?").run(text, buttonText, reason, row.id)
     log('error', 'whatsapp', `Template "${template.name}" (${language}) opnieuw indienen mislukt`, { reason })
   }
   return getTemplate(templateId)!
@@ -160,8 +196,9 @@ export async function syncTemplates(): Promise<{ updated: number; imported: numb
       tpl = { id: Number(db.prepare('INSERT INTO meta_templates (name, meta_name, category, source_language, variables) VALUES (?, ?, ?, ?, ?)')
         .run(t.name, t.name, t.category || 'UTILITY', lang, JSON.stringify(variables)).lastInsertRowid) }
     }
-    db.prepare('INSERT OR IGNORE INTO meta_template_languages (template_id, language, body, meta_id, status, reason) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(tpl.id, lang, body, t.id, t.status, t.rejected_reason && t.rejected_reason !== 'NONE' ? t.rejected_reason : null)
+    const button = t.components?.find(c => c.type === 'BUTTONS')?.buttons?.find(b => b.type === 'QUICK_REPLY')?.text || null
+    db.prepare('INSERT OR IGNORE INTO meta_template_languages (template_id, language, body, button, meta_id, status, reason) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(tpl.id, lang, body, button, t.id, t.status, t.rejected_reason && t.rejected_reason !== 'NONE' ? t.rejected_reason : null)
     imported++
   }
   return { updated, imported }

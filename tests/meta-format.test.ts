@@ -182,6 +182,15 @@ test('a good translation is asked for only once; a second wrong one keeps its re
   assert.equal(bad.text, 'Hi {{1}}, update on order {{2}}!')
 })
 
+test('a translation can be checked with another rule, such as the button rule', async () => {
+  const { translateChecked } = await import('../lib/meta-format.ts')
+  const tooLong = (t: string) => (t.length > 25 ? 'te lang' : null)
+  const answers = ['I still have a question about it', 'I have a question']
+  let i = 0
+  const result = await translateChecked('Ik heb nog een vraag', async () => answers[i++], tooLong)
+  assert.deepEqual(result, { text: 'I have a question', problem: null })
+})
+
 test('the six shop languages are offered', () => {
   assert.deepEqual(TEMPLATE_LANGUAGES.map(l => l.code), ['nl', 'en', 'de', 'fr', 'es', 'it'])
 })

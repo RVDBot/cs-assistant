@@ -10,8 +10,8 @@ export async function GET() {
     return NextResponse.json(listTemplates()
       .map(t => ({
         id: t.id, name: t.name, description: null, created_at: t.created_at,
-        variables: t.variables.map(v => ({ key: v.key, label: v.label })),
-        variants: t.languages.filter(l => l.status === 'APPROVED').map(l => ({ id: l.id, language: l.language, content_sid: '', preview: l.body })),
+        variables: t.variables.map(v => ({ key: v.key, label: v.label, source: v.source ?? null })),
+        variants: t.languages.filter(l => l.status === 'APPROVED').map(l => ({ id: l.id, language: l.language, content_sid: '', preview: l.body, button: l.button })),
       }))
       .filter(t => t.variants.length > 0))
   }

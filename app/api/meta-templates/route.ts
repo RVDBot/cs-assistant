@@ -8,13 +8,14 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({})) as {
-    name?: string; category?: string; bodies?: Record<string, string>; variables?: TemplateVariable[]
+    name?: string; category?: string; bodies?: Record<string, string>; variables?: TemplateVariable[]; buttons?: Record<string, string>
   }
   const input = {
     name: (body.name || '').trim(),
     category: (body.category === 'MARKETING' ? 'MARKETING' : 'UTILITY') as 'UTILITY' | 'MARKETING',
     bodies: Object.fromEntries(Object.entries(body.bodies || {}).filter(([, v]) => typeof v === 'string' && v.trim())) as Record<string, string>,
     variables: Array.isArray(body.variables) ? body.variables : [],
+    buttons: Object.fromEntries(Object.entries(body.buttons || {}).filter(([, v]) => typeof v === 'string' && v.trim())) as Record<string, string>,
   }
   const error = validateSubmission(input)
   if (error) return NextResponse.json({ error }, { status: 400 })

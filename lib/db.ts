@@ -467,6 +467,8 @@ function initSchema(db: Database.Database) {
     );
   `)
   try { db.exec(`ALTER TABLE ai_drafts ADD COLUMN score_id INTEGER`) } catch {}
+  // A WhatsApp template's quick-reply button text, per language (tapping it reopens the 24-hour window)
+  try { db.exec(`ALTER TABLE meta_template_languages ADD COLUMN button TEXT`) } catch {}
 
   // Migrate old single-account settings to email_accounts table
   try {

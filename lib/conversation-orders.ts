@@ -42,14 +42,21 @@ export async function gatherCustomerOrders(conversationId: number, customerEmail
   }
 }
 
-async function gather(conversationId: number, customerEmail: string | null): Promise<string> {
-  // Nothing linked yet: look the orders up. Already linked: fetch what changed (a tracking code added later)
+/**
+ * The customer's orders, linked the same way as the "Bestellingen" button: looked up in the shop
+ * when none are linked yet, refreshed when some are (a tracking code added later).
+ */
+export async function customerOrders(conversationId: number): Promise<PromptOrder[]> {
   const hasLinked = linkedOrders(conversationId).length > 0
   const url = `http://localhost/api/orders?conversation_id=${conversationId}${hasLinked ? '&refresh=1' : ''}`
   await within(LINK_WAIT_MS, findOrders(new NextRequest(url)))
+  return linkedOrders(conversationId)
+}
 
+async function gather(conversationId: number, customerEmail: string | null): Promise<string> {
+  const hasLinked = linkedOrders(conversationId).length > 0
   const now = new Date()
-  const orders = recentOrders(linkedOrders(conversationId), now)
+  const orders = recentOrders(await customerOrders(conversationId), now)
   // PostNL and DHL are read directly; for other carriers the tracking page itself, when it shows
   // the status without a browser (Colis Privé does)
   const parcels = orders.filter(o => needsLiveStatus(o, now)).flatMap(o => {

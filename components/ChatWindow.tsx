@@ -65,8 +65,9 @@ interface Template {
   id: number
   name: string
   description: string | null
-  variables: { key: string; label: string }[]
-  variants: { language: string; content_sid: string; preview: string | null }[]
+  /** source: a data point filled in from the customer's newest order (Meta templates) */
+  variables: { key: string; label: string; source?: string | null }[]
+  variants: { language: string; content_sid: string; preview: string | null; button?: string | null }[]
 }
 
 function EmailCc({ cc }: { cc: Array<{ address: string; name: string }> }) {
@@ -143,6 +144,10 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
   const [templates, setTemplates] = useState<Template[]>([])
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null)
   const [templateVars, setTemplateVars] = useState<Record<string, string>>({})
+  // Where each filled-in value came from ("Uit bestelling COM123"), or why it is empty
+  const [templateNotes, setTemplateNotes] = useState<Record<string, string>>({})
+  const [loadingTemplateValues, setLoadingTemplateValues] = useState(false)
+  const pickedTemplateId = useRef<number | null>(null)
   const [sendingTemplate, setSendingTemplate] = useState(false)
   const [windowTimeLeft, setWindowTimeLeft] = useState<number | null>(null)
   const [lightbox, setLightbox] = useState<{ items: LightboxItem[]; start: number } | null>(null)
@@ -215,6 +220,29 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     return `${m}m`
   }
 
+  /** Picks a template; variables that stand for a data point are filled in from the newest order. */
+  async function pickTemplate(tpl: Template | null) {
+    setSelectedTemplate(tpl)
+    setTemplateVars({})
+    setTemplateNotes({})
+    pickedTemplateId.current = tpl?.id ?? null
+    if (!tpl || !conversation || !tpl.variables.some(v => v.source)) return
+    setLoadingTemplateValues(true)
+    try {
+      const res = await fetch(`/api/meta-templates/${tpl.id}/values?conversation_id=${conversation.id}`)
+      const data = await res.json().catch(() => ({}))
+      // Another template picked meanwhile: these values are not for it
+      if (pickedTemplateId.current !== tpl.id || !res.ok) return
+      // What the team already typed stays
+      setTemplateVars(prev => ({ ...(data.values || {}), ...Object.fromEntries(Object.entries(prev).filter(([, v]) => v.trim())) }))
+      setTemplateNotes(data.notes || {})
+    } catch {
+      // No values: the team types them
+    } finally {
+      if (pickedTemplateId.current === tpl.id) setLoadingTemplateValues(false)
+    }
+  }
+
   async function sendTemplate() {
     if (!conversation || !selectedTemplate || sendingTemplate) return
     setSendingTemplate(true)
@@ -229,8 +257,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
         }),
       })
       if (res.ok) {
-        setSelectedTemplate(null)
-        setTemplateVars({})
+        pickTemplate(null)
         onMessageSent?.()
         await load()
       } else {
@@ -299,8 +326,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
     setConversation(null)
     setOrderCount(0)
     setShowMerge(false)
-    setSelectedTemplate(null)
-    setTemplateVars({})
+    pickTemplate(null)
     setReplyTo(null)
     setReactPickerFor(null)
     load()
@@ -1001,7 +1027,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
             <div className="px-4 py-3 space-y-3">
               <div className="flex items-center justify-between">
                 <h4 className="text-text-primary text-sm font-medium">{selectedTemplate.name}</h4>
-                <button onClick={() => { setSelectedTemplate(null); setTemplateVars({}) }} className="h-10 -my-2 -mr-2 px-3 rounded-lg text-text-tertiary hover:text-text-primary text-sm">
+                <button onClick={() => pickTemplate(null)} className="h-10 -my-2 -mr-2 px-3 rounded-lg text-text-tertiary hover:text-text-primary text-sm">
                   Andere template
                 </button>
               </div>
@@ -1009,8 +1035,15 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
               {(() => {
                 const nlVariant = selectedTemplate.variants.find(v => v.language === 'nl') || selectedTemplate.variants[0]
                 return nlVariant?.preview ? (
-                  <div className="text-text-primary/70 text-xs bg-surface-2 rounded px-3 py-2 italic whitespace-pre-wrap">
-                    {nlVariant.preview}
+                  <div className="space-y-1">
+                    <div className="text-text-primary/70 text-xs bg-surface-2 rounded px-3 py-2 italic whitespace-pre-wrap">
+                      {nlVariant.preview}
+                    </div>
+                    {nlVariant.button && (
+                      <div className="text-accent text-xs bg-surface-2 rounded px-3 py-1.5 flex items-center justify-center gap-1.5" title="Tikt de klant hierop, dan gaat het venster weer open">
+                        <Reply className="w-3 h-3" aria-hidden /> {nlVariant.button}
+                      </div>
+                    )}
                   </div>
                 ) : null
               })()}
@@ -1022,8 +1055,11 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                     value={templateVars[v.key] || ''}
                     onChange={e => setTemplateVars(p => ({ ...p, [v.key]: e.target.value }))}
                     className="w-full bg-surface-2 text-text-primary text-sm px-3 py-2 rounded-lg outline-none border border-border focus:border-accent placeholder:text-text-tertiary"
-                    placeholder={v.label}
+                    placeholder={v.source && loadingTemplateValues ? 'Ophalen uit bestelling…' : v.label}
                   />
+                  {v.source && templateNotes[v.key] && !loadingTemplateValues && (
+                    <p className={`text-[11px] ${templateVars[v.key]?.trim() ? 'text-text-tertiary' : 'text-warning'}`}>{templateNotes[v.key]}</p>
+                  )}
                 </div>
               ))}
               {/* Language info */}
@@ -1065,10 +1101,7 @@ export default function ChatWindow({ conversationId, onConversationLoad, onMessa
                   {templates.map(tpl => (
                     <button
                       key={tpl.id}
-                      onClick={() => {
-                        setSelectedTemplate(tpl)
-                        setTemplateVars({})
-                      }}
+                      onClick={() => pickTemplate(tpl)}
                       className="shrink-0 bg-surface-2 hover:bg-border rounded-lg p-3 text-left transition-colors min-w-[160px] max-w-[200px]"
                     >
                       <p className="text-text-primary text-sm font-medium truncate">{tpl.name}</p>

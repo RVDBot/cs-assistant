@@ -97,6 +97,20 @@ export async function translateTemplate(text: string, language: string, feedback
   return translated.trim()
 }
 
+/** A template's quick-reply button text (at most 25 characters) from Dutch into the language. */
+export async function translateButton(text: string, language: string, feedback?: { previous: string; problem: string } | null): Promise<string> {
+  const name = TEMPLATE_LANGUAGE_NAMES[language] || language
+  const retry = feedback
+    ? `\n\nYour earlier translation was refused. Earlier translation:\n${feedback.previous}\n\nReason (in Dutch): ${feedback.problem}\nWrite a new translation that fixes this.`
+    : ''
+  const translated = await simpleText(
+    `Translate this WhatsApp quick-reply button text from Dutch to ${name}. The customer of the web shop Speed Rope Shop taps it to answer. It must be at most 25 characters, on one line, natural and short. Return ONLY the button text, nothing else.\n\nButton text:\n${text}${retry}`,
+    200,
+    'translate_template',
+  )
+  return translated.trim()
+}
+
 export async function translateToDutch(text: string, fromLang: string, conversationId?: number): Promise<string> {
   if (fromLang === 'nl') return text
   return simpleText(

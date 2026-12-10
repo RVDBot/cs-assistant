@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Plus, RefreshCw, Trash2, Languages, Send, ArrowLeft, Pencil } from 'lucide-react'
+import { Loader2, Plus, RefreshCw, Trash2, Languages, Send, ArrowLeft, Pencil, Reply, Braces } from 'lucide-react'
 import { TEMPLATE_LANGUAGES, templateVariables, checkTemplateBody, checkPlaceholders, checkLanguageBody } from '@/lib/meta-format'
+import { DATA_POINTS, checkButtonText, type DataPoint } from '@/lib/template-fields'
 
-interface Variable { key: string; label: string; example: string }
-interface LanguageRow { id: number; language: string; body: string; status: string; reason: string | null }
+interface Variable { key: string; label: string; example: string; source?: DataPoint | null }
+interface LanguageRow { id: number; language: string; body: string; button: string | null; status: string; reason: string | null }
 interface Template { id: number; name: string; category: string; source_language: string; variables: Variable[]; languages: LanguageRow[] }
 
 // A language Meta did not accept can be corrected and submitted again
@@ -25,6 +26,24 @@ const input = 'w-full bg-surface-2 text-text-primary text-sm px-3 py-2 rounded-l
 const button = 'h-10 flex items-center gap-1.5 text-sm md:text-xs bg-surface-2 text-text-primary px-4 rounded-lg hover:bg-border transition-colors disabled:opacity-50'
 const primary = 'h-10 flex items-center gap-1.5 text-sm md:text-xs bg-accent text-white px-4 rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50'
 
+/** What a variable stands for: a data point filled in from the customer's newest order, or a free description. */
+function MeaningPicker({ variable, onChange }: { variable: Variable; onChange: (source: DataPoint | null, label: string) => void }) {
+  return (
+    <div className="space-y-1">
+      <label className="text-text-tertiary text-[11px]">{`{{${variable.key}}}`} betekent</label>
+      <select className={input} value={variable.source || ''}
+        onChange={e => {
+          const source = (e.target.value || null) as DataPoint | null
+          onChange(source, source ? DATA_POINTS.find(d => d.value === source)!.label : '')
+        }}>
+        <option value="">Zelf invullen</option>
+        {DATA_POINTS.map(d => <option key={d.value} value={d.value}>{d.label} (uit bestelling)</option>)}
+      </select>
+      {!variable.source && <input className={input} value={variable.label} onChange={e => onChange(null, e.target.value)} placeholder="Omschrijving, bijv. Datum" />}
+    </div>
+  )
+}
+
 /** Settings → Templates via Meta: write in Dutch, translate with AI, submit all languages at once. */
 export default function MetaTemplates() {
   const [templates, setTemplates] = useState<Template[]>([])
@@ -41,9 +60,15 @@ export default function MetaTemplates() {
   const [languages, setLanguages] = useState<string[]>(TEMPLATE_LANGUAGES.map(l => l.code))
   const [translations, setTranslations] = useState<Record<string, string>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // The optional quick-reply button: tapping it reopens the 24-hour window
+  const [buttonText, setButtonText] = useState('')
+  const [buttonTranslations, setButtonTranslations] = useState<Record<string, string>>({})
+  const [buttonErrors, setButtonErrors] = useState<Record<string, string>>({})
 
   // Correcting one language of a submitted template
-  const [fix, setFix] = useState<{ templateId: number; language: string; body: string } | null>(null)
+  const [fix, setFix] = useState<{ templateId: number; language: string; body: string; button: string } | null>(null)
+  // What the variables of a submitted template stand for
+  const [meaning, setMeaning] = useState<{ templateId: number; variables: Variable[] } | null>(null)
 
   async function load() {
     const res = await fetch('/api/meta-templates').catch(() => null)
@@ -57,6 +82,27 @@ export default function MetaTemplates() {
   const vars = keys.map(k => variables.find(v => v.key === k) || { key: k, label: '', example: '' })
   function setVar(key: string, field: 'label' | 'example', value: string) {
     setVariables(prev => [...prev.filter(v => v.key !== key), { ...(vars.find(v => v.key === key)!), [field]: value }])
+  }
+  // Choosing a data point also gives Meta an example of it, unless one was typed
+  function setVarMeaning(key: string, source: DataPoint | null, label: string) {
+    const current = vars.find(v => v.key === key)!
+    const typedExample = current.example && !DATA_POINTS.some(d => d.example === current.example)
+    const example = typedExample ? current.example : (DATA_POINTS.find(d => d.value === source)?.example || (source ? '' : current.example))
+    setVariables(prev => [...prev.filter(v => v.key !== key), { ...current, source, label, example }])
+  }
+
+  async function saveMeaning() {
+    if (!meaning) return
+    setBusy('meaning'); setMessage(null)
+    const res = await fetch(`/api/meta-templates/${meaning.templateId}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ variables: meaning.variables }),
+    }).catch(() => null)
+    const data = await res?.json().catch(() => ({}))
+    setBusy(null)
+    if (!res?.ok) { setMessage(`Opslaan mislukt: ${data?.error || 'geen verbinding'}`); return }
+    setMeaning(null); setMessage('Variabelen opgeslagen.')
+    await load()
   }
 
   async function refresh() {
@@ -78,17 +124,21 @@ export default function MetaTemplates() {
   function sourceOf(t: Template): string {
     return t.languages.find(l => l.language === t.source_language)?.body || ''
   }
+  function sourceButtonOf(t: Template): string {
+    return t.languages.find(l => l.language === t.source_language)?.button || ''
+  }
 
   async function retranslate(t: Template) {
     if (!fix) return
     setBusy('fix-translate')
     const res = await fetch('/api/meta-templates/translate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: sourceOf(t), languages: [fix.language] }),
+      body: JSON.stringify({ text: sourceOf(t), languages: [fix.language], button: sourceButtonOf(t) || undefined }),
     }).catch(() => null)
     const data = await res?.json().catch(() => ({}))
     const text = data?.translations?.[fix.language]
-    if (res?.ok && text) setFix(f => f && { ...f, body: text })
+    const translatedButton = data?.buttons?.[fix.language]
+    if (res?.ok && text) setFix(f => f && { ...f, body: text, button: translatedButton || f.button })
     else alert(`Vertalen mislukt: ${data?.errors?.[fix.language] || data?.error || 'geen verbinding'}`)
     setBusy(null)
   }
@@ -98,7 +148,7 @@ export default function MetaTemplates() {
     setBusy('fix-submit'); setMessage(null)
     const res = await fetch(`/api/meta-templates/${t.id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ language: fix.language, body: fix.body }),
+      body: JSON.stringify({ language: fix.language, body: fix.body, button: fix.button }),
     }).catch(() => null)
     const data = await res?.json().catch(() => ({}))
     setBusy(null)
@@ -114,11 +164,14 @@ export default function MetaTemplates() {
     setBusy('translate'); setMessage(null)
     const res = await fetch('/api/meta-templates/translate', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: source, languages }),
+      body: JSON.stringify({ text: source, languages, button: buttonText.trim() || undefined }),
     }).catch(() => null)
     const data = await res?.json().catch(() => ({}))
     if (!res?.ok) setMessage(`Vertalen mislukt: ${data?.error || 'geen verbinding'}`)
-    else { setTranslations(data.translations); setErrors(data.errors) }
+    else {
+      setTranslations(data.translations); setErrors(data.errors)
+      setButtonTranslations(data.buttons || {}); setButtonErrors(data.buttonErrors || {})
+    }
     setBusy(null)
   }
 
@@ -126,9 +179,14 @@ export default function MetaTemplates() {
     setBusy('submit'); setMessage(null)
     const bodies: Record<string, string> = { nl: source }
     for (const l of languages) if (l !== 'nl' && translations[l]) bodies[l] = translations[l]
+    const buttons: Record<string, string> = {}
+    if (buttonText.trim()) {
+      buttons.nl = buttonText
+      for (const l of languages) if (l !== 'nl' && buttonTranslations[l]) buttons[l] = buttonTranslations[l]
+    }
     const res = await fetch('/api/meta-templates', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, category, bodies, variables: vars }),
+      body: JSON.stringify({ name, category, bodies, variables: vars, buttons }),
     }).catch(() => null)
     const data = await res?.json().catch(() => ({}))
     setBusy(null)
@@ -136,13 +194,17 @@ export default function MetaTemplates() {
     const failed = (data.languages as LanguageRow[]).filter(l => l.status === 'ERROR')
     setMessage(failed.length ? `Ingediend, maar ${failed.length} ta${failed.length === 1 ? 'al' : 'len'} gaf een fout: ${failed[0].reason}` : 'Ingediend bij Meta. Goedkeuring duurt meestal enkele minuten tot een paar uur.')
     setEditing(false); setName(''); setSource(''); setVariables([]); setTranslations({}); setErrors({})
+    setButtonText(''); setButtonTranslations({}); setButtonErrors({})
     await load()
   }
 
   const sourceError = source ? checkTemplateBody(source) : null
-  const missing = languages.filter(l => l !== 'nl' && !translations[l])
+  const hasButton = !!buttonText.trim()
+  const buttonError = hasButton ? checkButtonText(buttonText) : null
+  const missing = languages.filter(l => l !== 'nl' && (!translations[l] || (hasButton && !buttonTranslations[l])))
   const liveErrors = Object.fromEntries(languages.filter(l => l !== 'nl' && translations[l]).map(l => [l, checkTemplateBody(translations[l]) || checkPlaceholders(source, translations[l]) || errors[l] || ''])) as Record<string, string>
-  const canSubmit = name.trim() && source.trim() && !sourceError && missing.length === 0 && Object.values(liveErrors).every(e => !e) && vars.every(v => v.example.trim())
+  const liveButtonErrors = Object.fromEntries(languages.filter(l => l !== 'nl' && hasButton && buttonTranslations[l] !== undefined).map(l => [l, checkButtonText(buttonTranslations[l]) || buttonErrors[l] || ''])) as Record<string, string>
+  const canSubmit = name.trim() && source.trim() && !sourceError && !buttonError && missing.length === 0 && Object.values(liveErrors).every(e => !e) && Object.values(liveButtonErrors).every(e => !e) && vars.every(v => v.example.trim())
 
   if (editing) {
     return (
@@ -178,16 +240,20 @@ export default function MetaTemplates() {
         </div>
         {vars.map(v => (
           <div key={v.key} className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <label className="text-text-tertiary text-[11px]">{`{{${v.key}}}`} betekent</label>
-              <input className={input} value={v.label} onChange={e => setVar(v.key, 'label', e.target.value)} placeholder="Bijv. Voornaam" />
-            </div>
+            <MeaningPicker variable={v} onChange={(source, label) => setVarMeaning(v.key, source, label)} />
             <div className="space-y-1">
               <label className="text-text-tertiary text-[11px]">Voorbeeld (voor Meta)</label>
               <input className={input} value={v.example} onChange={e => setVar(v.key, 'example', e.target.value)} placeholder="Bijv. Sanne" />
             </div>
           </div>
         ))}
+        <div className="space-y-1.5">
+          <label className="text-text-tertiary text-xs font-medium">Knop (optioneel)</label>
+          <input className={input} value={buttonText} maxLength={25} onChange={e => setButtonText(e.target.value)} placeholder="Bijv. Ik heb nog een vraag" />
+          <p className={`text-[11px] ${buttonError ? 'text-danger' : 'text-text-tertiary'}`}>
+            {buttonError || `Tikt de klant hierop, dan gaat het 24-uursvenster weer open en kun je vrij antwoorden. Hoogstens 25 tekens${hasButton ? ` (${buttonText.trim().length}/25)` : ''}.`}
+          </p>
+        </div>
         <div className="space-y-1.5">
           <label className="text-text-tertiary text-xs font-medium">Talen</label>
           <div className="flex flex-wrap gap-2">
@@ -213,6 +279,18 @@ export default function MetaTemplates() {
               setErrors(p => { const next = { ...p }; delete next[l]; return next })
             }} />
             {liveErrors[l] && <p className="text-[11px] text-danger">{liveErrors[l]}</p>}
+            {hasButton && buttonTranslations[l] !== undefined && (
+              <div className="flex items-center gap-2">
+                <Reply className="w-3.5 h-3.5 shrink-0 text-text-tertiary" aria-hidden />
+                <input className={input} aria-label={`Knop in het ${TEMPLATE_LANGUAGES.find(x => x.code === l)?.label}`} value={buttonTranslations[l]}
+                  onChange={e => {
+                    const value = e.target.value
+                    setButtonTranslations(p => ({ ...p, [l]: value }))
+                    setButtonErrors(p => { const next = { ...p }; delete next[l]; return next })
+                  }} />
+              </div>
+            )}
+            {liveButtonErrors[l] && <p className="text-[11px] text-danger">{liveButtonErrors[l]}</p>}
           </div>
         ))}
         {message && <p className="text-[11px] text-danger">{message}</p>}
@@ -243,13 +321,40 @@ export default function MetaTemplates() {
       ) : templates.map(t => (
         <div key={t.id} className="bg-surface-2 rounded-lg p-3 space-y-2">
           <div className="flex items-start justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <p className="text-text-primary text-sm font-medium">{t.name}</p>
               <p className="text-text-tertiary text-[11px]">{t.category === 'MARKETING' ? 'Marketing' : 'Service'} · {t.languages.find(l => l.language === 'nl')?.body || t.languages[0]?.body}</p>
+              {sourceButtonOf(t) && <p className="text-text-tertiary text-[11px] flex items-center gap-1"><Reply className="w-3 h-3" aria-hidden /> Knop: {sourceButtonOf(t)}</p>}
+              {t.variables.length > 0 && (
+                <p className="text-text-tertiary text-[11px]">{t.variables.map(v => `{{${v.key}}} ${v.source ? `${v.label} (uit bestelling)` : v.label}`).join(' · ')}</p>
+              )}
             </div>
-            <button type="button" onClick={() => remove(t)} disabled={busy === `delete-${t.id}`} aria-label="Verwijderen"
-              className="w-9 h-9 shrink-0 flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger"><Trash2 className="w-4 h-4" /></button>
+            <div className="flex shrink-0">
+              {t.variables.length > 0 && (
+                <button type="button" aria-label="Variabelen" title="Wat de variabelen betekenen"
+                  onClick={() => { setMeaning(meaning?.templateId === t.id ? null : { templateId: t.id, variables: t.variables }); setMessage(null) }}
+                  className={`w-9 h-9 flex items-center justify-center rounded-lg hover:text-text-primary ${meaning?.templateId === t.id ? 'text-accent' : 'text-text-tertiary'}`}><Braces className="w-4 h-4" /></button>
+              )}
+              <button type="button" onClick={() => remove(t)} disabled={busy === `delete-${t.id}`} aria-label="Verwijderen"
+                className="w-9 h-9 flex items-center justify-center rounded-lg text-text-tertiary hover:text-danger"><Trash2 className="w-4 h-4" /></button>
+            </div>
           </div>
+          {meaning?.templateId === t.id && (
+            <div className="space-y-2 pt-1">
+              <p className="text-text-tertiary text-xs font-medium">Variabelen</p>
+              <p className="text-text-tertiary text-[11px]">Een variabele uit de bestelling wordt bij het versturen vanzelf ingevuld uit de nieuwste bestelling van de klant. Dit verandert niets bij Meta.</p>
+              {meaning.variables.map(v => (
+                <MeaningPicker key={v.key} variable={v}
+                  onChange={(source, label) => setMeaning(m => m && { ...m, variables: m.variables.map(x => x.key === v.key ? { ...x, source, label } : x) })} />
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={saveMeaning} disabled={busy === 'meaning'} className={primary}>
+                  {busy === 'meaning' && <Loader2 className="w-4 h-4 animate-spin" />} Opslaan
+                </button>
+                <button type="button" onClick={() => setMeaning(null)} className={button}>Annuleren</button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap gap-1.5">
             {t.languages.map(l => {
               const s = STATUS[l.status] || { label: l.status, cls: 'bg-surface-1 text-text-secondary' }
@@ -260,7 +365,7 @@ export default function MetaTemplates() {
               const open = fix?.templateId === t.id && fix.language === l.language
               return (
                 <button key={l.id} type="button" title="Tekst aanpassen en opnieuw indienen"
-                  onClick={() => { setFix(open ? null : { templateId: t.id, language: l.language, body: l.body }); setMessage(null) }}
+                  onClick={() => { setFix(open ? null : { templateId: t.id, language: l.language, body: l.body, button: l.button || '' }); setMessage(null) }}
                   className={`text-left text-[11px] px-2 py-1 rounded-2xl ${s.cls} hover:ring-1 hover:ring-danger/40 ${open ? 'ring-1 ring-danger/40' : ''}`}>
                   {text} <span className="inline-flex items-center gap-0.5 font-medium underline"><Pencil className="w-3 h-3" />Aanpassen</span>
                 </button>
@@ -269,13 +374,22 @@ export default function MetaTemplates() {
           </div>
           {fix?.templateId === t.id && (() => {
             const label = TEMPLATE_LANGUAGES.find(x => x.code === fix.language)?.label || fix.language.toUpperCase()
-            const problem = fix.body.trim() ? checkLanguageBody(sourceOf(t) || fix.body, fix.body) : 'De tekst is leeg'
+            // The template has a button (in the source language, or this language had one): it stays, corrected or not
+            const withButton = !!(sourceButtonOf(t) || t.languages.find(l => l.language === fix.language)?.button)
+            const problem = (fix.body.trim() ? checkLanguageBody(sourceOf(t) || fix.body, fix.body) : 'De tekst is leeg')
+              || (withButton ? checkButtonText(fix.button) : null)
             const canTranslate = t.source_language === 'nl' && fix.language !== 'nl'
             return (
               <div className="space-y-2 pt-1">
                 <label className="text-text-tertiary text-xs font-medium">{label} aanpassen</label>
                 {fix.language !== t.source_language && sourceOf(t) && <p className="text-text-tertiary text-[11px]">Nederlands: {sourceOf(t)}</p>}
                 <textarea className={`${input} min-h-[80px]`} value={fix.body} onChange={e => setFix({ ...fix, body: e.target.value })} />
+                {withButton && (
+                  <div className="flex items-center gap-2">
+                    <Reply className="w-3.5 h-3.5 shrink-0 text-text-tertiary" aria-hidden />
+                    <input className={input} aria-label="Knoptekst" value={fix.button} onChange={e => setFix({ ...fix, button: e.target.value })} placeholder="Knoptekst" />
+                  </div>
+                )}
                 {problem && <p className="text-[11px] text-danger">{problem}</p>}
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => resubmit(t)} disabled={!!problem || busy === 'fix-submit'} className={primary}>

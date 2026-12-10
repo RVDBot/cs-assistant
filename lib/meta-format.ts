@@ -270,12 +270,13 @@ export function checkLanguageBody(dutch: string, body: string): string | null {
 export async function translateChecked(
   dutch: string,
   translate: (feedback: { previous: string; problem: string } | null) => Promise<string>,
+  check: (text: string) => string | null = text => checkLanguageBody(dutch, text),
 ): Promise<{ text: string; problem: string | null }> {
   const text = (await translate(null)).trim()
-  const problem = checkLanguageBody(dutch, text)
+  const problem = check(text)
   if (!problem) return { text, problem: null }
   const retry = (await translate({ previous: text, problem })).trim()
-  return { text: retry, problem: checkLanguageBody(dutch, retry) }
+  return { text: retry, problem: check(retry) }
 }
 
 /** The variable numbers in a template body, in order: '1', '2', … */

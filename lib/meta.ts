@@ -169,7 +169,7 @@ export async function testMetaConnection(): Promise<{
   }
 }
 
-export interface MetaTemplateInfo { id: string; name: string; language: string; status: string; category?: string; rejected_reason?: string; components?: Array<{ type: string; text?: string }> }
+export interface MetaTemplateInfo { id: string; name: string; language: string; status: string; category?: string; rejected_reason?: string; components?: Array<{ type: string; text?: string; buttons?: Array<{ type: string; text?: string }> }> }
 
 export async function listMetaTemplates(): Promise<MetaTemplateInfo[]> {
   const { wabaId } = requireConfig('token', 'wabaId')
@@ -184,23 +184,24 @@ export async function listMetaTemplates(): Promise<MetaTemplateInfo[]> {
   return all
 }
 
-function bodyComponent(body: string, examples: string[]): Record<string, unknown> {
+/** The body, and the quick-reply button when there is one (tapping it reopens the 24-hour window). */
+function templateComponents(body: string, examples: string[], button?: string | null): Record<string, unknown>[] {
   const component: Record<string, unknown> = { type: 'BODY', text: body }
   if (examples.length) component.example = { body_text: [examples] }
-  return component
+  return button ? [component, { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: button }] }] : [component]
 }
 
-export async function createMetaTemplate(t: { name: string; language: string; category: 'UTILITY' | 'MARKETING'; body: string; examples: string[] }): Promise<{ id: string; status: string }> {
+export async function createMetaTemplate(t: { name: string; language: string; category: 'UTILITY' | 'MARKETING'; body: string; examples: string[]; button?: string | null }): Promise<{ id: string; status: string }> {
   const { wabaId } = requireConfig('token', 'wabaId')
   const data = await graph<{ id?: string; status?: string }>(`${wabaId}/message_templates`, {
-    json: { name: t.name, language: t.language, category: t.category, components: [bodyComponent(t.body, t.examples)] },
+    json: { name: t.name, language: t.language, category: t.category, components: templateComponents(t.body, t.examples, t.button) },
   })
   return { id: data.id || '', status: data.status || 'PENDING' }
 }
 
 /** New text for a template language Meta already has (a rejected one, say); it goes back into review. */
-export async function editMetaTemplate(metaId: string, t: { body: string; examples: string[] }): Promise<void> {
-  await graph(encodeURIComponent(metaId), { json: { components: [bodyComponent(t.body, t.examples)] } })
+export async function editMetaTemplate(metaId: string, t: { body: string; examples: string[]; button?: string | null }): Promise<void> {
+  await graph(encodeURIComponent(metaId), { json: { components: templateComponents(t.body, t.examples, t.button) } })
 }
 
 /** Deletes a template (all its languages) at Meta. */

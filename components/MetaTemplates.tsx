@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Plus, RefreshCw, Trash2, Languages, Send, ArrowLeft, Pencil, Reply, Braces } from 'lucide-react'
+import { Loader2, Plus, RefreshCw, Trash2, Languages, Send, ArrowLeft, Pencil, Reply, Braces, ChevronDown } from 'lucide-react'
 import { TEMPLATE_LANGUAGES, templateVariables, checkTemplateBody, checkPlaceholders, checkLanguageBody } from '@/lib/meta-format'
 import { DATA_POINTS, checkButtonText, type DataPoint } from '@/lib/template-fields'
 
@@ -23,6 +23,8 @@ const STATUS: Record<string, { label: string; cls: string }> = {
 }
 
 const input = 'w-full bg-surface-2 text-text-primary text-sm px-3 py-2 rounded-lg outline-none border border-border focus:border-accent placeholder:text-text-tertiary'
+// A one-line field: the same height as the dropdown next to it
+const field = `${input} h-10`
 const button = 'h-10 flex items-center gap-1.5 text-sm md:text-xs bg-surface-2 text-text-primary px-4 rounded-lg hover:bg-border transition-colors disabled:opacity-50'
 const primary = 'h-10 flex items-center gap-1.5 text-sm md:text-xs bg-accent text-white px-4 rounded-lg hover:bg-accent-hover transition-colors disabled:opacity-50'
 
@@ -31,15 +33,21 @@ function MeaningPicker({ variable, onChange }: { variable: Variable; onChange: (
   return (
     <div className="space-y-1">
       <label className="text-text-tertiary text-[11px]">{`{{${variable.key}}}`} betekent</label>
-      <select className={input} value={variable.source || ''}
-        onChange={e => {
-          const source = (e.target.value || null) as DataPoint | null
-          onChange(source, source ? DATA_POINTS.find(d => d.value === source)!.label : '')
-        }}>
-        <option value="">Zelf invullen</option>
-        {DATA_POINTS.map(d => <option key={d.value} value={d.value}>{d.label} (uit bestelling)</option>)}
-      </select>
-      {!variable.source && <input className={input} value={variable.label} onChange={e => onChange(null, e.target.value)} placeholder="Omschrijving, bijv. Datum" />}
+      {/* The browser's own dropdown look differs per browser: drawn like the other fields */}
+      <div className="relative">
+        <select className={`${field} appearance-none pr-9 cursor-pointer`} value={variable.source || ''}
+          onChange={e => {
+            const source = (e.target.value || null) as DataPoint | null
+            onChange(source, source ? DATA_POINTS.find(d => d.value === source)!.label : '')
+          }}>
+          <option value="">Zelf invullen</option>
+          {DATA_POINTS.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
+        </select>
+        <ChevronDown className="w-4 h-4 text-text-tertiary absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden />
+      </div>
+      {variable.source
+        ? <p className="text-text-tertiary text-[11px]">Uit de nieuwste bestelling</p>
+        : <input className={field} value={variable.label} onChange={e => onChange(null, e.target.value)} placeholder="Omschrijving, bijv. Datum" />}
     </div>
   )
 }
@@ -239,11 +247,11 @@ export default function MetaTemplates() {
           </div>
         </div>
         {vars.map(v => (
-          <div key={v.key} className="grid grid-cols-2 gap-2">
+          <div key={v.key} className="grid grid-cols-2 gap-2 items-start">
             <MeaningPicker variable={v} onChange={(source, label) => setVarMeaning(v.key, source, label)} />
             <div className="space-y-1">
               <label className="text-text-tertiary text-[11px]">Voorbeeld (voor Meta)</label>
-              <input className={input} value={v.example} onChange={e => setVar(v.key, 'example', e.target.value)} placeholder="Bijv. Sanne" />
+              <input className={field} value={v.example} onChange={e => setVar(v.key, 'example', e.target.value)} placeholder="Bijv. Sanne" />
             </div>
           </div>
         ))}
@@ -326,7 +334,7 @@ export default function MetaTemplates() {
               <p className="text-text-tertiary text-[11px]">{t.category === 'MARKETING' ? 'Marketing' : 'Service'} · {t.languages.find(l => l.language === 'nl')?.body || t.languages[0]?.body}</p>
               {sourceButtonOf(t) && <p className="text-text-tertiary text-[11px] flex items-center gap-1"><Reply className="w-3 h-3" aria-hidden /> Knop: {sourceButtonOf(t)}</p>}
               {t.variables.length > 0 && (
-                <p className="text-text-tertiary text-[11px]">{t.variables.map(v => `{{${v.key}}} ${v.source ? `${v.label} (uit bestelling)` : v.label}`).join(' · ')}</p>
+                <p className="text-text-tertiary text-[11px]">{t.variables.map(v => `{{${v.key}}} ${v.label}`).join(' · ')}</p>
               )}
             </div>
             <div className="flex shrink-0">

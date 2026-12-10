@@ -244,13 +244,23 @@ export function checkTemplateBody(text: string): string | null {
   const t = text.trim()
   if (!t) return 'De tekst is leeg'
   if (t.length > 1024) return 'De tekst mag hoogstens 1024 tekens hebben'
-  if (/^\{\{\d+\}\}/.test(t)) return 'De tekst mag niet met een variabele beginnen'
-  if (/\{\{\d+\}\}$/.test(t)) return 'De tekst mag niet met een variabele eindigen'
+  // Meta also counts a variable with only punctuation, spaces or an emoji before or after it
+  // ("… order {{2}}!") as leading or trailing, and refuses the template
+  if (/^[^\p{L}\p{N}]*\{\{\d+\}\}/u.test(t)) return 'De tekst mag niet met een variabele beginnen, ook niet met alleen een leesteken of emoji ervoor. Zet er een woord voor.'
+  if (/\{\{\d+\}\}[^\p{L}\p{N}]*$/u.test(t)) return 'De tekst mag niet met een variabele eindigen, ook niet met alleen een leesteken of emoji erna. Zet er een paar woorden achter.'
   const numbers = [...new Set((t.match(/\{\{(\d+)\}\}/g) || []).map(p => Number(p.slice(2, -2))))].sort((x, y) => x - y)
   for (let i = 0; i < numbers.length; i++) {
     if (numbers[i] !== i + 1) return `Nummer de variabelen vanaf {{1}} zonder gaten (gebruik {{${i + 1}}})`
   }
   return null
+}
+
+/**
+ * A corrected text for one language of a submitted template: Meta's body rules, and the same
+ * variables as the Dutch text (for Dutch itself: as the Dutch text it replaces).
+ */
+export function checkLanguageBody(dutch: string, body: string): string | null {
+  return checkTemplateBody(body) || checkPlaceholders(dutch, body)
 }
 
 /** The variable numbers in a template body, in order: '1', '2', … */

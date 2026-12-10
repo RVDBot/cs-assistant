@@ -133,6 +133,31 @@ test('a template body may not start or end with a variable and numbers them from
   assert.match(checkTemplateBody('x'.repeat(1025)) || '', /1024/)
 })
 
+test('a variable with only punctuation or an emoji after it still ends the text (Meta refuses it)', () => {
+  assert.match(checkTemplateBody('Hi {{1}}, there is an update on your order {{2}}!') || '', /eindigen/)
+  assert.match(checkTemplateBody('Ciao {{1}}, aggiornamento sul tuo ordine {{2}}.') || '', /eindigen/)
+  assert.match(checkTemplateBody('Your order {{1}} 📦') || '', /eindigen/)
+  assert.match(checkTemplateBody('Your order {{1}} ?!  ') || '', /eindigen/)
+  assert.equal(checkTemplateBody('Hi {{1}}, your order {{2}} has an update!'), null)
+})
+
+test('a variable with only punctuation before it still starts the text', () => {
+  assert.match(checkTemplateBody('¡{{1}}, tu pedido tiene una actualización!') || '', /beginnen/)
+  assert.match(checkTemplateBody('👋 {{1}}, je bestelling is onderweg.') || '', /beginnen/)
+  assert.equal(checkTemplateBody('¡Hola {{1}}, tu pedido {{2}} tiene una actualización!'), null)
+})
+
+test('a corrected language must keep the variables of the Dutch text', async () => {
+  const { checkLanguageBody } = await import('../lib/meta-format.ts')
+  const nl = 'Hi {{1}}, je bestelling {{2}} heeft een update!'
+  assert.equal(checkLanguageBody(nl, 'Hi {{1}}, your order {{2}} has an update!'), null)
+  assert.match(checkLanguageBody(nl, 'Hi {{1}}, there is an update on your order {{2}}!') || '', /eindigen/)
+  assert.match(checkLanguageBody(nl, 'Hallo {{1}}, deine Bestellung hat ein Update!') || '', /\{\{2\}\}/)
+  // The Dutch text itself is checked against the Dutch text it replaces
+  assert.equal(checkLanguageBody(nl, 'Hoi {{1}}, bestelling {{2}} heeft nieuws voor je.'), null)
+  assert.match(checkLanguageBody(nl, 'Hoi {{1}}, er is nieuws over je bestelling.') || '', /\{\{2\}\}/)
+})
+
 test('the six shop languages are offered', () => {
   assert.deepEqual(TEMPLATE_LANGUAGES.map(l => l.code), ['nl', 'en', 'de', 'fr', 'es', 'it'])
 })

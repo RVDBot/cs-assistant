@@ -1,7 +1,7 @@
 import { getDb } from './db'
 import { log } from './logger'
-import { createMetaTemplate, listMetaTemplates, deleteMetaTemplate } from './meta'
-import { checkPlaceholders, checkTemplateBody, templateSlug, templateVariables, TEMPLATE_LANGUAGES } from './meta-format'
+import { createMetaTemplate, editMetaTemplate, listMetaTemplates, deleteMetaTemplate } from './meta'
+import { checkLanguageBody, checkPlaceholders, checkTemplateBody, templateSlug, templateVariables, TEMPLATE_LANGUAGES } from './meta-format'
 
 // WhatsApp templates managed at Meta (tables meta_templates / meta_template_languages).
 
@@ -92,6 +92,55 @@ export async function createAndSubmit(input: { name: string; category: 'UTILITY'
     }
   }
   log('info', 'whatsapp', `Template "${input.name}" ingediend bij Meta`, { languages: Object.keys(input.bodies) })
+  return getTemplate(templateId)!
+}
+
+// --- One language that failed or was rejected, corrected and submitted again ---
+
+const CORRECTABLE = new Set(['ERROR', 'REJECTED'])
+
+/** The text the other languages are checked against: the source language's, else the row's own. */
+function sourceBody(template: MetaTemplateRow, row: TemplateLanguageRow): string {
+  return template.languages.find(l => l.language === template.source_language)?.body || row.body
+}
+
+/** Why this corrected text cannot be submitted, or null when it can. */
+export function validateCorrection(template: MetaTemplateRow | null, language: string, body: string): string | null {
+  if (!template) return 'Template niet gevonden'
+  const row = template.languages.find(l => l.language === language)
+  if (!row) return `Deze template heeft geen taal ${language}`
+  if (!CORRECTABLE.has(row.status)) return 'Alleen een taal met een fout of afwijzing kun je aanpassen'
+  const problem = checkLanguageBody(sourceBody(template, row), body)
+  if (problem) return problem
+  if (templateVariables(body).length && template.variables.some(v => !v.example)) return 'Deze template heeft geen voorbeeldwaarden voor de variabelen; maak hem opnieuw aan met "Nieuw"'
+  return null
+}
+
+/**
+ * Submits the corrected text for one language: a language Meta never accepted is created, a
+ * rejected one is edited at Meta (it keeps its id). Either way it goes back into review; a new
+ * error is stored on the language like the first time.
+ */
+export async function resubmitLanguage(templateId: number, language: string, body: string): Promise<MetaTemplateRow> {
+  const db = getDb()
+  const template = getTemplate(templateId)!
+  const row = template.languages.find(l => l.language === language)!
+  const text = body.trim()
+  const examples = template.variables.map(v => v.example)
+  try {
+    if (row.meta_id) {
+      await editMetaTemplate(row.meta_id, { body: text, examples })
+      db.prepare("UPDATE meta_template_languages SET body = ?, status = 'PENDING', reason = NULL WHERE id = ?").run(text, row.id)
+    } else {
+      const result = await createMetaTemplate({ name: template.meta_name, language, category: template.category === 'MARKETING' ? 'MARKETING' : 'UTILITY', body: text, examples })
+      db.prepare('UPDATE meta_template_languages SET body = ?, meta_id = ?, status = ?, reason = NULL WHERE id = ?').run(text, result.id || null, result.status || 'PENDING', row.id)
+    }
+    log('info', 'whatsapp', `Template "${template.name}" (${language}) opnieuw ingediend bij Meta`)
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e)
+    db.prepare("UPDATE meta_template_languages SET body = ?, status = 'ERROR', reason = ? WHERE id = ?").run(text, reason, row.id)
+    log('error', 'whatsapp', `Template "${template.name}" (${language}) opnieuw indienen mislukt`, { reason })
+  }
   return getTemplate(templateId)!
 }
 

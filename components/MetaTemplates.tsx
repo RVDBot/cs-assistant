@@ -1,12 +1,15 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Loader2, Plus, RefreshCw, Trash2, Languages, Send, ArrowLeft } from 'lucide-react'
-import { TEMPLATE_LANGUAGES, templateVariables, checkTemplateBody, checkPlaceholders } from '@/lib/meta-format'
+import { Loader2, Plus, RefreshCw, Trash2, Languages, Send, ArrowLeft, Pencil } from 'lucide-react'
+import { TEMPLATE_LANGUAGES, templateVariables, checkTemplateBody, checkPlaceholders, checkLanguageBody } from '@/lib/meta-format'
 
 interface Variable { key: string; label: string; example: string }
 interface LanguageRow { id: number; language: string; body: string; status: string; reason: string | null }
-interface Template { id: number; name: string; category: string; variables: Variable[]; languages: LanguageRow[] }
+interface Template { id: number; name: string; category: string; source_language: string; variables: Variable[]; languages: LanguageRow[] }
+
+// A language Meta did not accept can be corrected and submitted again
+const CORRECTABLE = new Set(['ERROR', 'REJECTED'])
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   APPROVED: { label: 'Goedgekeurd', cls: 'bg-success-subtle text-success' },
@@ -39,6 +42,9 @@ export default function MetaTemplates() {
   const [translations, setTranslations] = useState<Record<string, string>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
 
+  // Correcting one language of a submitted template
+  const [fix, setFix] = useState<{ templateId: number; language: string; body: string } | null>(null)
+
   async function load() {
     const res = await fetch('/api/meta-templates').catch(() => null)
     if (res?.ok) setTemplates(await res.json())
@@ -67,6 +73,41 @@ export default function MetaTemplates() {
     const res = await fetch(`/api/meta-templates/${t.id}`, { method: 'DELETE' }).catch(() => null)
     if (!res?.ok) alert(`Verwijderen mislukt: ${(await res?.json().catch(() => ({})))?.error || 'geen verbinding'}`)
     await load(); setBusy(null)
+  }
+
+  function sourceOf(t: Template): string {
+    return t.languages.find(l => l.language === t.source_language)?.body || ''
+  }
+
+  async function retranslate(t: Template) {
+    if (!fix) return
+    setBusy('fix-translate')
+    const res = await fetch('/api/meta-templates/translate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: sourceOf(t), languages: [fix.language] }),
+    }).catch(() => null)
+    const data = await res?.json().catch(() => ({}))
+    const text = data?.translations?.[fix.language]
+    if (res?.ok && text) setFix(f => f && { ...f, body: text })
+    else alert(`Vertalen mislukt: ${data?.errors?.[fix.language] || data?.error || 'geen verbinding'}`)
+    setBusy(null)
+  }
+
+  async function resubmit(t: Template) {
+    if (!fix) return
+    setBusy('fix-submit'); setMessage(null)
+    const res = await fetch(`/api/meta-templates/${t.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: fix.language, body: fix.body }),
+    }).catch(() => null)
+    const data = await res?.json().catch(() => ({}))
+    setBusy(null)
+    const label = fix.language.toUpperCase()
+    if (!res?.ok) { setMessage(`${label} opnieuw indienen mislukt: ${data?.error || 'geen verbinding'}`); return }
+    const row = (data.languages as LanguageRow[] | undefined)?.find(l => l.language === fix.language)
+    setMessage(row?.status === 'ERROR' ? `${label} opnieuw ingediend, maar Meta gaf weer een fout: ${row.reason}` : `${label} opnieuw ingediend bij Meta.`)
+    if (row?.status !== 'ERROR') setFix(null)
+    await load()
   }
 
   async function translate() {
@@ -212,13 +253,44 @@ export default function MetaTemplates() {
           <div className="flex flex-wrap gap-1.5">
             {t.languages.map(l => {
               const s = STATUS[l.status] || { label: l.status, cls: 'bg-surface-1 text-text-secondary' }
+              const text = <>{l.language.toUpperCase()} · {s.label}{l.reason ? ` (${l.reason})` : ''}</>
+              if (!CORRECTABLE.has(l.status)) {
+                return <span key={l.id} title={l.reason || undefined} className={`text-[11px] px-2 py-1 rounded-full ${s.cls}`}>{text}</span>
+              }
+              const open = fix?.templateId === t.id && fix.language === l.language
               return (
-                <span key={l.id} title={l.reason || undefined} className={`text-[11px] px-2 py-1 rounded-full ${s.cls}`}>
-                  {l.language.toUpperCase()} · {s.label}{l.reason ? ` (${l.reason})` : ''}
-                </span>
+                <button key={l.id} type="button" title="Tekst aanpassen en opnieuw indienen"
+                  onClick={() => { setFix(open ? null : { templateId: t.id, language: l.language, body: l.body }); setMessage(null) }}
+                  className={`text-left text-[11px] px-2 py-1 rounded-2xl ${s.cls} hover:ring-1 hover:ring-danger/40 ${open ? 'ring-1 ring-danger/40' : ''}`}>
+                  {text} <span className="inline-flex items-center gap-0.5 font-medium underline"><Pencil className="w-3 h-3" />Aanpassen</span>
+                </button>
               )
             })}
           </div>
+          {fix?.templateId === t.id && (() => {
+            const label = TEMPLATE_LANGUAGES.find(x => x.code === fix.language)?.label || fix.language.toUpperCase()
+            const problem = fix.body.trim() ? checkLanguageBody(sourceOf(t) || fix.body, fix.body) : 'De tekst is leeg'
+            const canTranslate = t.source_language === 'nl' && fix.language !== 'nl'
+            return (
+              <div className="space-y-2 pt-1">
+                <label className="text-text-tertiary text-xs font-medium">{label} aanpassen</label>
+                {fix.language !== t.source_language && sourceOf(t) && <p className="text-text-tertiary text-[11px]">Nederlands: {sourceOf(t)}</p>}
+                <textarea className={`${input} min-h-[80px]`} value={fix.body} onChange={e => setFix({ ...fix, body: e.target.value })} />
+                {problem && <p className="text-[11px] text-danger">{problem}</p>}
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => resubmit(t)} disabled={!!problem || busy === 'fix-submit'} className={primary}>
+                    {busy === 'fix-submit' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />} Opnieuw indienen
+                  </button>
+                  {canTranslate && (
+                    <button type="button" onClick={() => retranslate(t)} disabled={busy === 'fix-translate'} className={button}>
+                      {busy === 'fix-translate' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Languages className="w-4 h-4" />} Vertaal opnieuw met AI
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setFix(null)} className={button}>Annuleren</button>
+                </div>
+              </div>
+            )
+          })()}
         </div>
       ))}
     </div>

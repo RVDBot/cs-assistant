@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { translateTemplate } from '@/lib/claude'
-import { checkPlaceholders, TEMPLATE_LANGUAGES } from '@/lib/meta-format'
+import { checkLanguageBody, TEMPLATE_LANGUAGES } from '@/lib/meta-format'
 
 // "Vertaal met AI": the Dutch template text into the chosen languages, variables checked
 export async function POST(req: NextRequest) {
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     try {
       const translated = await translateTemplate(text, lang)
       translations[lang] = translated
-      const problem = checkPlaceholders(text, translated)
+      const problem = checkLanguageBody(text, translated)
       if (problem) errors[lang] = problem
     } catch (e) {
       errors[lang] = e instanceof Error ? e.message : 'Vertalen mislukt'

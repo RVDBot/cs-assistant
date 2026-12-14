@@ -20,6 +20,8 @@ export function announceTodosChanged() {
 export default function TodoSheet({ conversationId, onClose }: { conversationId: number; onClose: () => void }) {
   const [loading, setLoading] = useState(true)
   const [found, setFound] = useState(true)
+  // The conversation has no messages yet: the AI had nothing to read
+  const [empty, setEmpty] = useState(false)
   const [title, setTitle] = useState('')
   const [details, setDetails] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -46,6 +48,7 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
         if (cancelled) return
         if (!res.ok) throw new Error(data.error || 'Voorstel mislukt')
         setFound(data.found)
+        setEmpty(!!data.empty)
         setTitle(data.title || '')
         setDetails(data.details || '')
         setShip(!!data.ship)
@@ -166,7 +169,9 @@ export default function TodoSheet({ conversationId, onClose }: { conversationId:
         ) : (
           <>
             {!found && !error && (
-              <p className="text-text-secondary text-sm">De AI vond geen openstaande actie in dit gesprek. Je kunt er zelf een invullen.</p>
+              <p className="text-text-secondary text-sm">{empty
+                ? 'Dit gesprek heeft nog geen berichten. Vul de to-do zelf in.'
+                : 'De AI vond geen openstaande actie in dit gesprek. Je kunt er zelf een invullen.'}</p>
             )}
             {error && <p className="text-danger text-sm">{error}</p>}
             <label className="block space-y-1.5">

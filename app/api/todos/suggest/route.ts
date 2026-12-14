@@ -33,7 +33,16 @@ export async function POST(req: NextRequest) {
     SELECT direction, content, content_dutch, content_customer_lang, sent_at FROM messages
     WHERE conversation_id = ? ORDER BY sent_at ASC
   `).all(conv.id) as { direction: 'inbound' | 'outbound'; content: string; content_dutch: string | null; content_customer_lang: string | null; sent_at: string }[]
-  if (!messages.length) return NextResponse.json({ error: 'Dit gesprek heeft nog geen berichten' }, { status: 400 })
+  // No messages yet (a conversation started from an order): nothing for the AI to read, but the
+  // team fills in the to-do themselves and a shipment still gets the order's address
+  if (!messages.length) {
+    await ensureOrdersLinked(conv.id)
+    const order = orderAddressForConversation(conv.id)
+    return NextResponse.json({
+      found: false, empty: true, title: '', details: '', ship: false, product: '', address: null,
+      order_address: order?.address ?? null, order_number: order?.orderNumber ?? null,
+    })
+  }
 
   // The whole conversation, capped so a very long thread stays within limits
   const transcript = messages.slice(-80).map(m => ({

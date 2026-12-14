@@ -320,6 +320,32 @@ export function phoneFromCustomerKey(key: string | null | undefined): string | n
   return /^\+?\d{6,}$/.test(value) ? value : null
 }
 
+const CALLING_CODES: Record<string, string> = {
+  NL: '31', BE: '32', FR: '33', ES: '34', IT: '39', CH: '41', AT: '43', GB: '44', DK: '45', SE: '46',
+  NO: '47', PL: '48', DE: '49', LU: '352', PT: '351', IE: '353', FI: '358', CZ: '420',
+}
+
+/**
+ * The phone number on an order as a customer key ('whatsapp:+<digits>'), so a conversation started
+ * from the order can get a template and the customer's reply lands in it. A national number gets the
+ * calling code of the order's country; null when that is unknown or the number is too short or long.
+ */
+export function customerKeyFromOrderPhone(phone: string | null | undefined, country: string): string | null {
+  const typed = (phone || '').trim()
+  const digits = typed.replace(/\D/g, '')
+  let international: string | null = null
+  if (typed.startsWith('+')) international = digits
+  else if (digits.startsWith('00')) international = digits.slice(2)
+  else {
+    const code = CALLING_CODES[(country || '').toUpperCase()]
+    if (!code) return null
+    if (digits.startsWith('0') && code !== '39') international = code + digits.slice(1)
+    else if (digits.startsWith(code) && digits.length - code.length >= 8) international = digits
+    else international = code + digits
+  }
+  return international.length >= 10 && international.length <= 15 ? `whatsapp:+${international}` : null
+}
+
 export interface TokenInfo {
   is_valid?: boolean
   scopes?: string[]

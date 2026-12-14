@@ -2,7 +2,7 @@
 
 import Sheet from './Sheet'
 import { useEffect, useState, useCallback, useRef } from 'react'
-import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle, PackageOpen, Package } from 'lucide-react'
+import { Search, MessageCircle, Settings, Menu, BookOpen, FileText, X, Bell, Mail, MessageSquare, Archive, AlertTriangle, PackageOpen, Package, MessageCirclePlus, Loader2 } from 'lucide-react'
 import { formatDate, getLanguageName, formatPhone, formatContactName, parseDbDate } from '@/lib/utils'
 import { useNotifications } from '@/hooks/useNotifications'
 import MonsterAvatar from '@/components/MonsterAvatar'
@@ -82,6 +82,10 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
   const [searchResults, setSearchResults] = useState<Conversation[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [searchNote, setSearchNote] = useState<string | null>(null)
+  // An order whose customer has no conversation yet: the team can start one from the search
+  const [unmatchedOrder, setUnmatchedOrder] = useState<{ number: string; name: string } | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [menuOpen, setMenuOpen] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
@@ -170,6 +174,7 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
       setSearchResults(null)
       setSearching(false)
       setSearchNote(null)
+      setUnmatchedOrder(null)
       return
     }
     const ctrl = new AbortController()
@@ -181,6 +186,8 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
           results?: Conversation[]; orderLookupError?: string; unmatchedOrder?: { number: string; name: string }
         }
         setSearchResults(data.results || [])
+        setUnmatchedOrder(data.unmatchedOrder || null)
+        setStartError(null)
         setSearchNote(data.unmatchedOrder
           ? `${data.unmatchedOrder.number} is van ${data.unmatchedOrder.name || 'een klant'}, die hier nog geen gesprek heeft`
           : data.orderLookupError ? `Bestelling opzoeken in de webshop lukte niet: ${data.orderLookupError}` : null)
@@ -192,6 +199,30 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
     }, 300)
     return () => { clearTimeout(timer); ctrl.abort() }
   }, [search])
+
+  async function startConversation(orderNumber: string) {
+    setStarting(true)
+    setStartError(null)
+    try {
+      const res = await fetch('/api/conversations/from-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order_number: orderNumber }),
+      })
+      const data = await res.json().catch(() => ({})) as { id?: number; error?: string }
+      if (!res.ok || !data.id) {
+        setStartError(data.error || 'Gesprek starten mislukt')
+        return
+      }
+      setSearch('')
+      await load()
+      onSelect(data.id)
+    } catch {
+      setStartError('Gesprek starten mislukt: geen verbinding')
+    } finally {
+      setStarting(false)
+    }
+  }
 
   const filtered = conversations.filter(c => {
     const q = search.toLowerCase()
@@ -335,6 +366,19 @@ export default function ConversationList({ selectedId, onSelect, selectedErrorId
         {search.trim().length >= SEARCH_MIN && (searching || searchNote) && (
           <div className="px-4 py-2 text-xs text-text-tertiary border-b border-border/30">
             {searching ? 'Zoeken in berichten en bestellingen…' : searchNote}
+            {!searching && unmatchedOrder && (
+              <div className="mt-2 flex flex-col items-start gap-1">
+                <button
+                  onClick={() => startConversation(unmatchedOrder.number)}
+                  disabled={starting}
+                  className="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium inline-flex items-center gap-1.5 hover:bg-accent-hover transition-colors disabled:opacity-60"
+                >
+                  {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MessageCirclePlus className="w-3.5 h-3.5" />}
+                  Gesprek starten
+                </button>
+                {startError && <span className="text-danger">{startError}</span>}
+              </div>
+            )}
           </div>
         )}
         {!loading && entries.length === 0 && search.trim() && !searching && (

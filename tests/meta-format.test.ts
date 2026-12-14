@@ -300,3 +300,30 @@ test('our own notice texts are marked, so they are not translated or used to det
   assert.equal(events[0].message.notice, true)
   assert.equal(events[1].message.notice, undefined)
 })
+
+test('the phone number of an order becomes a WhatsApp key: international as typed, national with the country code of the order', async () => {
+  const { customerKeyFromOrderPhone } = await import('../lib/meta-format.ts')
+  assert.equal(customerKeyFromOrderPhone('+31 6 12345678', 'NL'), 'whatsapp:+31612345678')
+  assert.equal(customerKeyFromOrderPhone('0031612345678', 'NL'), 'whatsapp:+31612345678')
+  assert.equal(customerKeyFromOrderPhone('06-12345678', 'NL'), 'whatsapp:+31612345678')
+  assert.equal(customerKeyFromOrderPhone('06 12 34 56 78', 'FR'), 'whatsapp:+33612345678')
+  assert.equal(customerKeyFromOrderPhone('0151 23456789', 'de'), 'whatsapp:+4915123456789')
+  assert.equal(customerKeyFromOrderPhone('0470 12 34 56', 'BE'), 'whatsapp:+32470123456')
+  // Without the leading 0, and already with the country code but without the +
+  assert.equal(customerKeyFromOrderPhone('612345678', 'FR'), 'whatsapp:+33612345678')
+  assert.equal(customerKeyFromOrderPhone('31612345678', 'NL'), 'whatsapp:+31612345678')
+  // Italy has no trunk 0: a mobile number starts with 3
+  assert.equal(customerKeyFromOrderPhone('347 123 4567', 'IT'), 'whatsapp:+393471234567')
+  // A typed +32 wins over the country of the order
+  assert.equal(customerKeyFromOrderPhone('+32 470 12 34 56', 'NL'), 'whatsapp:+32470123456')
+})
+
+test('an order phone number that cannot be made international gives no WhatsApp key', async () => {
+  const { customerKeyFromOrderPhone } = await import('../lib/meta-format.ts')
+  assert.equal(customerKeyFromOrderPhone('', 'NL'), null)
+  assert.equal(customerKeyFromOrderPhone(null, 'NL'), null)
+  assert.equal(customerKeyFromOrderPhone('12345', 'NL'), null)
+  // A national number from a country without a known code
+  assert.equal(customerKeyFromOrderPhone('0612345678', 'XX'), null)
+  assert.equal(customerKeyFromOrderPhone('0612345678', ''), null)
+})

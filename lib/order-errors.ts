@@ -1,6 +1,7 @@
 // Storage of order errors from the fulfilment centre and their link to the customer's conversation.
 import { getDb } from './db'
 import { toOrderDetails, type WcOrder } from './woocommerce'
+import { customerKeyFromOrderPhone } from './meta-format'
 import {
   recordOrderErrorMailIn, matchConversation, orderLanguage,
   type ParsedOrderError, type OrderErrorKind, type OrderErrorStatus, type OrderErrorSuggestion, type ShippingFields,
@@ -86,9 +87,11 @@ function metaValue(order: WcOrder, key: string): unknown {
 
 /**
  * The customer's conversation for this order: an existing one by email or phone, else a new one.
- * A new one stays out of the conversation list until it has a message (app/api/conversations).
+ * A new one for an order error or a return stays out of the conversation list until it has a
+ * message (app/api/conversations). With `whatsapp`, a new one also gets the order's phone number,
+ * so the team can send a template and the customer's reply lands in it.
  */
-export function ensureConversationForOrder(order: WcOrder): number {
+export function ensureConversationForOrder(order: WcOrder, opts: { source?: string; whatsapp?: boolean } = {}): number {
   const db = getDb()
   const email = (order.billing?.email || '').trim().toLowerCase()
   const phone = order.billing?.phone || order.shipping?.phone || ''
@@ -102,13 +105,15 @@ export function ensureConversationForOrder(order: WcOrder): number {
   if (!convId) {
     const name = `${order.billing?.first_name || ''} ${order.billing?.last_name || ''}`.trim() || null
     const lang = orderLanguage(metaValue(order, 'wpml_language'), order.billing?.country || order.shipping?.country || '')
+    const key = opts.whatsapp ? customerKeyFromOrderPhone(phone, order.billing?.country || order.shipping?.country || '') : null
+    const keyFree = key && !db.prepare('SELECT 1 FROM conversations WHERE customer_phone = ?').get(key)
     convId = Number(db.prepare(
-      'INSERT INTO conversations (customer_email, customer_name, detected_language, unread_count) VALUES (?, ?, ?, 0)',
-    ).run(email || null, name, lang).lastInsertRowid)
+      'INSERT INTO conversations (customer_email, customer_phone, customer_name, detected_language, unread_count) VALUES (?, ?, ?, ?, 0)',
+    ).run(email || null, keyFree ? key : null, name, lang).lastInsertRowid)
   }
   db.prepare(`
     INSERT OR IGNORE INTO customer_orders (conversation_id, wc_order_id, order_number, customer_email, order_data, match_sources)
-    VALUES (?, ?, ?, ?, ?, '["order-error"]')
-  `).run(convId, order.id, order.number, email || null, JSON.stringify(toOrderDetails(order)))
+    VALUES (?, ?, ?, ?, ?, ?)
+  `).run(convId, order.id, order.number, email || null, JSON.stringify(toOrderDetails(order)), JSON.stringify([opts.source || 'order-error']))
   return convId
 }
